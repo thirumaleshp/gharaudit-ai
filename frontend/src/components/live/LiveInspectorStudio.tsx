@@ -35,6 +35,10 @@ type SessionPhase = "gate" | "connecting" | "active";
 
 function buildLiveWsUrl(propertyId: string): string {
   const encoded = encodeURIComponent(propertyId);
+  const envBase = process.env.NEXT_PUBLIC_WS_BASE_URL?.trim();
+  if (envBase) {
+    return `${envBase.replace(/\/+$/, "")}/api/v1/live/inspect/${encoded}`;
+  }
   const { protocol, hostname, port, host } = window.location;
   if (
     (hostname === "localhost" || hostname === "127.0.0.1") &&

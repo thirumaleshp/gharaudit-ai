@@ -40,4 +40,4 @@
   - `gemini-4-hydrogen` (`HIGH`) photo comparison & ₹30,000 PDF extraction: `execution_mode=live_gemini`, `4/4` Telangana SoR codes resolved, `verified_reference_total=10301.88`, `flagged_amount=23200.00`
   - `gemini-4-live` ADK `Runner.run_live()` Bidi-streaming: **48 live 24kHz PCM audio chunks**, autonomous live tool calls `['get_baseline_context', 'lookup_live_sor_benchmark']` (`sor_benchmarks_logged: 1`), live voice transcript returned
 - **Frontend Build:** `npm.cmd run build` -> **Compiled successfully, 8/8 static pages (`/live` 10.9 kB), 0 errors**
-- **Deploy Readiness:** `gh` CLI authenticated (`thirumaleshp`), `git ls-files .env` clean; ready to push to GitHub and deploy to Cloud Run (`asia-south1`).
+- **GitHub & Cloud Run Readiness:** Added `README.md`, verified same-origin `wss://` + `NEXT_PUBLIC_WS_BASE_URL` support in `LiveInspectorStudio.tsx`, neutralized user-facing variance copy, confirmed `git ls-files .env` is empty, and pushed to `https://github.com/thirumaleshp/gharaudit-ai`.

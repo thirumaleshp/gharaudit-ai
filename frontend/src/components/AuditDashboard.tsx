@@ -364,7 +364,7 @@ export default function AuditDashboard() {
                   {formatINR(audit.summary.flagged_amount)}
                 </p>
                 <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
-                  Est. overcharge:{" "}
+                  Comparable pricing variance:{" "}
                   <span className="font-medium text-slate-800">
                     {formatINR(audit.summary.potential_overcharge_low)} –{" "}
                     {formatINR(audit.summary.potential_overcharge_high)}
