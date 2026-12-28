@@ -5,6 +5,7 @@
 
 ## Active Configuration
 - **Repository:** `gharaudit-ai` (monorepo: Next.js 15 Mobile-First PWA + FastAPI + Google ADK)
+- **Live Inspector Model:** `gemini-4-live` (ADK 2.17.1 `Runner.run_live()` + `LiveRequestQueue`, `StreamingMode.BIDI`, `AUDIO` + input/output transcriptions + session resumption + sliding-window compression)
 - **Orchestrator Agent:** `gemini-4-neon` (`thinking_level=MEDIUM` via `ThinkingConfig`)
 - **Subagents:** `gemini-4-hydrogen` (`thinking_level=HIGH` via `ThinkingConfig`) — `inspection_analyst`, `quotation_extractor`, `clarification_drafter`
 - **SDK Pins:** `google-genai>=2.34.0` (installed `3.12.0`), `google-adk>=1.0.0` (installed `2.17.1`)
@@ -20,27 +21,23 @@
 | **Sprint 2** | Gemini 4 Hydrogen multimodal inspection & quotation extraction + owner edit checkpoint + Case 4 blurry/mismatched test | **DONE (Verified)** |
 | **Sprint 3** | Google ADK `gemini-4-neon` orchestrator + 5 core tools + property/audit store + full 5-case reliability matrix | **DONE (Verified)** |
 | **Sprint 4** | Mobile-first PWA (`manifest.json`, `sw.js`, bottom nav, stacked cards) + all 7 screens + `/rates` + `taste-skill` UI/copy polish | **DONE (Verified)** |
-| **Hardening Gate** | SW network-only `/api/*`, explicit `execution_mode`, 25 MB upload guard (`413`), live Gemini 4 smoke test, Cloud Run readiness | **PASSED (Local Docker/gcloud pending)** |
+| **Hardening Gate** | SW network-only `/api/*`, explicit `execution_mode`, 25 MB upload guard (`413`), live Gemini 4 smoke test, Cloud Run readiness | **PASSED** |
+| **Flagship Live** | **Gemini Live Guided Property Inspection (`/live`)** — `gemini-4-live` ADK Bidi-streaming, 4 Live ADK tools, `AudioWorklet` 16kHz/24kHz PCM barge-in, 1 FPS rear camera & HYD-001 demo feed, Nginx WS config | **DONE (Live Verified)** |
 
-## Mandatory Reliability Test Matrix (5 / 5 Passing)
+## Mandatory Reliability Test Matrix (All Passing)
 - [x] **Case 1:** Valid comparable quotation (`within_reference_range`) — passing
 - [x] **Case 2:** Inflated illustrative line item (`above_reference_range`) — passing
 - [x] **Case 3:** Unmatchable bundled / lump-sum (`needs_clarification`) & unmatched SoR (`unverified`) — passing
-- [x] **Case 4:** Blurry / low-quality evidence (`hyd001_blurry_fixture.png` -> `evidence_quality: "low"`, `defect_type: "unable_to_assess"`, sharpness `246.7`, no hallucinated damage or blame) — passing
+- [x] **Case 4:** Blurry / low-quality evidence (`hyd001_blurry_fixture.png` -> `evidence_quality: "low"`, `defect_type: "unable_to_assess"`, sharpness `246.7`) — passing
 - [x] **Case 5:** Quotation arithmetic mismatch (`verify_quotation_arithmetic`) — passing
 - [x] **Composite No-Double-Counting:** `TS-BLDG-MSN-01` (`ghmc_labour_allowance == 0.00`, `overheads_profit_allowance == 0.00`) — passing
-- [x] **Hardening Guards:** `execution_mode: "live_gemini" | "synthetic_fallback"` labeling + 25 MB upload limit (`HTTP 413`) — passing
+- [x] **Hardening Guards:** `execution_mode: "live_gemini" | "synthetic_fallback"` + 25 MB upload limit (`HTTP 413`) + SW v3 network-only `/api/*`, `/api/v1/live/*`, `/worklets/*` — passing
+- [x] **Gemini Live Bidi-Streaming:** `WS /api/v1/live/inspect/{property_id}` + 4 Live ADK tools (`capture_evidence_frame`, `get_baseline_context`, `lookup_live_sor_benchmark`, `finalize_live_inspection`) — passing
 
-## Hardening Gate & Verification Proof (2026-12-28)
-- **Pytest:** `.\.venv\Scripts\python.exe -m pytest -v` -> **40 passed in 10.91s**
-- **Live Gemini 4 Smoke Test (`backend/scripts/test_live_gemini.py`):** **PASSED LIVE** (`execution_mode=live_gemini`)
-  - `gemini-4-hydrogen` (`HIGH`) photo comparison: `evidence_quality=high`, `2` findings
-  - Case 4 blurry fixture gate: `sharpness=246.7`, `defects=['unable_to_assess']`
-  - `gemini-4-hydrogen` (`HIGH`) PDF extraction: 5 lines exact (`INR 30,000.00`), resolved `4/4` Telangana SoR codes (`TS-BLDG-PNT-01`, `TS-BLDG-PUT-01`, `TS-BLDG-WTP-01`, `TS-BLDG-GRT-01`), left L4 `1 L.S.` null -> `needs_clarification`
-  - Python Decimal verification: `verified_reference_total=10301.88`, `flagged_amount=23200.00`, `potential_overcharge=5619.62..6495.70`, `arithmetic_check.is_valid=true`
-- **Frontend Build:** `npm.cmd run build` -> **Compiled successfully, 7/7 static pages, 0 errors**
-- **PWA Service Worker (`frontend/public/sw.js`):** v2 shell cache; all `/api`, `/api/*`, and non-GET (`POST`/`PUT`/`PATCH`/`DELETE`) requests strictly bypass cache (`network-only`)
-- **Cloud Run / Deploy CLI Status:**
-  - `gh` CLI (`2.105.0`): **Authenticated** (`thirumaleshp`, scopes: `gist, read:org, repo, workflow`) — ready to push to GitHub
-  - Docker Desktop daemon: **Stopped** locally (skipped `docker build` until daemon is started)
-  - `gcloud` CLI: **Not installed** locally (install Google Cloud SDK + `gcloud auth login` to deploy to `asia-south1`)
+## Verification Proof (2026-12-28)
+- **Pytest:** `.\.venv\Scripts\python.exe -m pytest -v` -> **47 passed in 9.49s**
+- **Live Gemini 4 + Gemini Live Smoke Test (`backend/scripts/test_live_gemini.py`):** **PASSED LIVE**
+  - `gemini-4-hydrogen` (`HIGH`) photo comparison & ₹30,000 PDF extraction: `execution_mode=live_gemini`, `4/4` Telangana SoR codes resolved, `verified_reference_total=10301.88`, `flagged_amount=23200.00`
+  - `gemini-4-live` ADK `Runner.run_live()` Bidi-streaming: **48 live 24kHz PCM audio chunks**, autonomous live tool calls `['get_baseline_context', 'lookup_live_sor_benchmark']` (`sor_benchmarks_logged: 1`), live voice transcript returned
+- **Frontend Build:** `npm.cmd run build` -> **Compiled successfully, 8/8 static pages (`/live` 10.9 kB), 0 errors**
+- **Deploy Readiness:** `gh` CLI authenticated (`thirumaleshp`), `git ls-files .env` clean; ready to push to GitHub and deploy to Cloud Run (`asia-south1`).

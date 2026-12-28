@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import logging
+import os
+import uuid
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from google.adk.agents.live_request_queue import LiveRequestQueue
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
 from pydantic import BaseModel, Field
 
+from app.agent.live_inspector import (
+    LiveSessionState,
+    build_live_inspector_agent,
+    create_live_tools,
+)
 from app.agent.orchestrator import run_full_audit_pipeline
 from app.agent.tools import generate_repair_request
 from app.config import get_settings
@@ -30,8 +44,11 @@ UPLOAD_LIMIT_ERROR = (
     "Upload exceeds the 25 MB limit. Please compress or resize your photo or PDF and try again."
 )
 
+logger = logging.getLogger(__name__)
+
 settings = get_settings()
 settings.DEMO_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+settings.UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(
     title="GharAudit AI API",
@@ -54,6 +71,11 @@ app.mount(
     "/api/media/demo",
     StaticFiles(directory=str(settings.DEMO_MEDIA_DIR)),
     name="demo-media",
+)
+app.mount(
+    "/api/media/uploads",
+    StaticFiles(directory=str(settings.UPLOADS_DIR)),
+    name="uploads-media",
 )
 
 
@@ -231,6 +253,7 @@ def health_check() -> dict[str, Any]:
         "sor_records_loaded": len(records),
         "sor_edition": edition,
         "sor_record_status": record_status,
+        "live": {"model": cfg.LIVE_MODEL},
     }
 
 
@@ -631,3 +654,268 @@ def regenerate_repair_request(
         "draft_text": draft["draft_text"],
         "updated_at": draft["updated_at"],
     }
+
+
+# ---------------------------------------------------------------------------
+# Live Guided Property Inspection WebSocket (Gemini 4 Live + ADK 2.17.1)
+# ---------------------------------------------------------------------------
+
+
+def _decode_b64_payload(raw_b64: str) -> bytes:
+    cleaned = (raw_b64 or "").strip()
+    if "," in cleaned and cleaned.lower().startswith("data:"):
+        cleaned = cleaned.split(",", 1)[1]
+    return base64.b64decode(cleaned)
+
+
+@app.websocket("/api/v1/live/inspect/{property_id}")
+async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None:
+    """Real-time bidirectional Gemini 4 Live audio/video inspection WebSocket."""
+    await websocket.accept()
+
+    cfg = get_settings()
+    session_id = uuid.uuid4().hex[:10]
+    is_live = bool(cfg.GEMINI_API_KEY and cfg.GEMINI_API_KEY.strip())
+    state = LiveSessionState(
+        session_id=session_id,
+        property_id=property_id,
+        analysis_mode="live_gemini" if is_live else "synthetic_replay",
+    )
+    tools_map = create_live_tools(state)
+    send_lock = asyncio.Lock()
+
+    async def safe_send_json(payload: dict[str, Any]) -> None:
+        async with send_lock:
+            await websocket.send_json(payload)
+
+    async def forward_tool_events() -> None:
+        while True:
+            event = await state.event_queue.get()
+            await safe_send_json(event)
+
+    tool_event_task = asyncio.create_task(forward_tool_events())
+
+    if not is_live:
+        try:
+            await safe_send_json(
+                {
+                    "type": "session_status",
+                    "execution_mode": "unavailable",
+                    "model": cfg.LIVE_MODEL,
+                    "session_id": session_id,
+                    "message": (
+                        "GEMINI_API_KEY is not configured on the server. "
+                        "Manual capture and finalize still work."
+                    ),
+                }
+            )
+            while True:
+                msg = await websocket.receive_json()
+                msg_type = str(msg.get("type") or "").strip().lower()
+                if msg_type == "video":
+                    data_b64 = msg.get("data")
+                    if isinstance(data_b64, str) and data_b64:
+                        state.latest_frame_bytes = _decode_b64_payload(data_b64)
+                elif msg_type == "capture_manual":
+                    room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
+                    note = str(
+                        msg.get("note")
+                        or "Manual evidence frame captured by owner/inspector."
+                    )
+                    res = tools_map["capture_evidence_frame"](
+                        room_name,
+                        "manual_snapshot",
+                        "medium",
+                        note,
+                    )
+                    if res.get("status") == "no_frame":
+                        await safe_send_json(
+                            {
+                                "type": "tool_event",
+                                "tool": "capture_evidence_frame",
+                                "payload": res,
+                            }
+                        )
+                elif msg_type == "finalize":
+                    summary = str(
+                        msg.get("summary") or "Live guided inspection completed."
+                    )
+                    tools_map["finalize_live_inspection"](property_id, summary)
+                elif msg_type == "text":
+                    await safe_send_json(
+                        {
+                            "type": "session_status",
+                            "execution_mode": "unavailable",
+                            "model": cfg.LIVE_MODEL,
+                            "message": (
+                                "Gemini Live AI is unavailable because GEMINI_API_KEY is not configured. "
+                                "Use Manual Capture and Finalize to save inspection frames."
+                            ),
+                        }
+                    )
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            logger.warning("Live inspect unavailable-mode socket closed with error: %s", exc)
+        finally:
+            tool_event_task.cancel()
+            await asyncio.gather(tool_event_task, return_exceptions=True)
+        return
+
+    # Live Gemini 4 Live ADK Bidi-streaming session
+    os.environ.setdefault("GEMINI_API_KEY", cfg.GEMINI_API_KEY or "")
+    agent, run_config = build_live_inspector_agent(state, tools_map=tools_map)
+    session_service = InMemorySessionService()
+    app_name = "gharaudit_live"
+    user_id = f"owner_{property_id}"
+    await session_service.create_session(
+        app_name=app_name,
+        user_id=user_id,
+        session_id=session_id,
+    )
+    runner = Runner(app_name=app_name, agent=agent, session_service=session_service)
+    live_request_queue = LiveRequestQueue()
+
+    await safe_send_json(
+        {
+            "type": "session_status",
+            "execution_mode": "live_gemini",
+            "model": cfg.LIVE_MODEL,
+            "session_id": session_id,
+            "message": "Connected to Gemini 4 Live Inspector.",
+        }
+    )
+
+    async def upstream_loop() -> None:
+        while True:
+            msg = await websocket.receive_json()
+            msg_type = str(msg.get("type") or "").strip().lower()
+            if msg_type == "audio":
+                data_b64 = msg.get("data")
+                if isinstance(data_b64, str) and data_b64:
+                    raw = _decode_b64_payload(data_b64)
+                    live_request_queue.send_realtime(
+                        types.Blob(mime_type="audio/pcm;rate=16000", data=raw)
+                    )
+            elif msg_type == "video":
+                data_b64 = msg.get("data")
+                if isinstance(data_b64, str) and data_b64:
+                    raw = _decode_b64_payload(data_b64)
+                    state.latest_frame_bytes = raw
+                    live_request_queue.send_realtime(
+                        types.Blob(mime_type="image/jpeg", data=raw)
+                    )
+            elif msg_type == "text":
+                text_val = str(msg.get("text") or "").strip()
+                if text_val:
+                    live_request_queue.send_content(
+                        types.Content(
+                            role="user",
+                            parts=[types.Part.from_text(text=text_val)],
+                        )
+                    )
+            elif msg_type == "capture_manual":
+                room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
+                note = str(
+                    msg.get("note")
+                    or "Manual evidence frame captured by owner/inspector."
+                )
+                res = tools_map["capture_evidence_frame"](
+                    room_name,
+                    "manual_snapshot",
+                    "medium",
+                    note,
+                )
+                if res.get("status") == "no_frame":
+                    await safe_send_json(
+                        {
+                            "type": "tool_event",
+                            "tool": "capture_evidence_frame",
+                            "payload": res,
+                        }
+                    )
+            elif msg_type == "finalize":
+                summary = str(msg.get("summary") or "Live guided inspection completed.")
+                tools_map["finalize_live_inspection"](property_id, summary)
+
+    async def downstream_loop() -> None:
+        async for event in runner.run_live(
+            user_id=user_id,
+            session_id=session_id,
+            live_request_queue=live_request_queue,
+            run_config=run_config,
+        ):
+            if getattr(event, "interrupted", False):
+                await safe_send_json({"type": "interrupted"})
+
+            in_tr = getattr(event, "input_transcription", None)
+            if in_tr and getattr(in_tr, "text", None):
+                await safe_send_json(
+                    {
+                        "type": "transcript",
+                        "role": "user",
+                        "text": in_tr.text,
+                        "finished": bool(getattr(in_tr, "finished", False)),
+                    }
+                )
+
+            out_tr = getattr(event, "output_transcription", None)
+            if out_tr and getattr(out_tr, "text", None):
+                await safe_send_json(
+                    {
+                        "type": "transcript",
+                        "role": "assistant",
+                        "text": out_tr.text,
+                        "finished": bool(getattr(out_tr, "finished", False)),
+                    }
+                )
+
+            content = getattr(event, "content", None)
+            parts = getattr(content, "parts", None) if content else None
+            if parts:
+                for part in parts:
+                    inline = getattr(part, "inline_data", None)
+                    if (
+                        inline
+                        and getattr(inline, "data", None)
+                        and str(getattr(inline, "mime_type", "") or "").startswith("audio/pcm")
+                    ):
+                        b64_audio = base64.b64encode(inline.data).decode("ascii")
+                        await safe_send_json({"type": "audio", "data": b64_audio})
+
+    upstream_task = asyncio.create_task(upstream_loop())
+    downstream_task = asyncio.create_task(downstream_loop())
+
+    try:
+        done, pending = await asyncio.wait(
+            {upstream_task, downstream_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in done:
+            exc = task.exception()
+            if exc and not isinstance(exc, (WebSocketDisconnect, asyncio.CancelledError)):
+                logger.warning("Gemini Live session task ended with error: %s", exc)
+                try:
+                    await safe_send_json(
+                        {
+                            "type": "session_status",
+                            "execution_mode": "error",
+                            "model": cfg.LIVE_MODEL,
+                            "message": f"Live inspection stream ended: {exc}",
+                        }
+                    )
+                except Exception:
+                    pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        live_request_queue.close()
+        for task in (upstream_task, downstream_task, tool_event_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(
+            upstream_task,
+            downstream_task,
+            tool_event_task,
+            return_exceptions=True,
+        )

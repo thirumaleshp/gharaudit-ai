@@ -8,6 +8,7 @@ interface NavItem {
   href: string;
   label: string;
   mobileLabel: string;
+  highlight?: boolean;
   match: (pathname: string) => boolean;
   icon: (active: boolean) => ReactNode;
 }
@@ -36,6 +37,28 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: "/live",
+    label: "Live inspect",
+    mobileLabel: "Live",
+    highlight: true,
+    match: (p) => p.startsWith("/live"),
+    icon: (active) => (
+      <svg
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={active ? 2.1 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="2.5" y="6" width="14" height="12" rx="2" />
+        <path d="M16.5 10l5-2.5v9l-5-2.5" />
+        <circle cx="7" cy="10" r="1" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
     href: "/properties",
     label: "Properties",
     mobileLabel: "Properties",
@@ -59,7 +82,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/audits/new",
     label: "New audit",
-    mobileLabel: "New audit",
+    mobileLabel: "New Audit",
     match: (p) => p.startsWith("/audits"),
     icon: (active) => (
       <svg
@@ -80,7 +103,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/rates",
     label: "SoR rates",
-    mobileLabel: "SoR rates",
+    mobileLabel: "Rates",
     match: (p) => p.startsWith("/rates"),
     icon: (active) => (
       <svg
@@ -157,14 +180,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
             })}
           </nav>
 
-          {/* Quick Demo Audit Shortcut */}
-          <div className="flex items-center">
+          {/* Quick Live & Demo Audit Shortcuts */}
+          <div className="flex items-center gap-2">
+            <Link
+              href="/live"
+              className="inline-flex items-center justify-center rounded-lg bg-emerald-500/20 px-3 py-2 text-sm font-semibold tracking-normal text-white border border-emerald-300/35 hover:bg-emerald-500/30 transition-colors min-h-[44px] whitespace-nowrap"
+            >
+              Live inspect
+            </Link>
             <Link
               href="/audits/hyd-001"
-              className="inline-flex items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm font-medium tracking-normal text-white border border-white/20 hover:bg-white/20 transition-colors min-h-[44px] whitespace-nowrap"
+              className="hidden lg:inline-flex items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm font-medium tracking-normal text-white border border-white/20 hover:bg-white/20 transition-colors min-h-[44px] whitespace-nowrap"
             >
-              <span className="hidden sm:inline">Open HYD-001 audit</span>
-              <span className="sm:hidden">HYD-001 audit</span>
+              Open HYD-001 audit
             </Link>
           </div>
         </div>
@@ -180,27 +208,35 @@ export default function AppShell({ children }: { children: ReactNode }) {
         aria-label="Mobile Navigation"
         className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E2E5DF] bg-white/95 backdrop-blur-md pb-safe"
       >
-        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto px-1">
           {NAV_ITEMS.map((item) => {
             const active = item.match(pathname);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center justify-center gap-0.5 text-xs font-medium tracking-normal transition-colors min-h-[44px] ${
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium tracking-normal transition-colors min-h-[44px] min-w-0 ${
                   active
                     ? "text-[#143A2E] font-semibold"
+                    : item.highlight
+                    ? "text-[#143A2E]"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <span
-                  className={`flex items-center justify-center rounded-full px-3 py-1 transition-colors ${
-                    active ? "bg-[#143A2E]/10 text-[#143A2E]" : ""
+                  className={`flex items-center justify-center rounded-full px-2.5 py-1 transition-colors ${
+                    active
+                      ? "bg-[#143A2E] text-white"
+                      : item.highlight
+                      ? "bg-[#143A2E]/10 text-[#143A2E]"
+                      : ""
                   }`}
                 >
                   {item.icon(active)}
                 </span>
-                <span className="truncate">{item.mobileLabel}</span>
+                <span className="truncate max-w-full px-0.5">
+                  {item.mobileLabel}
+                </span>
               </Link>
             );
           })}

@@ -10,6 +10,9 @@ export interface HealthResponse {
   sor_records_loaded: number;
   sor_edition: string;
   sor_record_status: string;
+  live?: {
+    model: string;
+  };
 }
 
 export type PricingStatus =
@@ -289,4 +292,84 @@ export interface ExtractQuotationResponse {
     is_valid: boolean;
     discrepancies: string[];
   };
+}
+
+export type LiveExecutionMode = "live_gemini" | "unavailable" | string;
+
+export interface LiveSessionStatusMessage {
+  type: "session_status";
+  execution_mode: LiveExecutionMode;
+  model?: string;
+  message: string;
+}
+
+export interface LiveAudioMessage {
+  type: "audio";
+  data: string;
+}
+
+export interface LiveTranscriptMessage {
+  type: "transcript";
+  role: "user" | "assistant";
+  text: string;
+  finished: boolean;
+}
+
+export interface LiveInterruptedMessage {
+  type: "interrupted";
+}
+
+export interface LiveErrorMessage {
+  type: "error";
+  message: string;
+}
+
+export interface LiveEvidenceItem {
+  id: string;
+  room: string;
+  defect_type: string;
+  severity: string;
+  sharpness_ok: boolean;
+  sharpness_label?: string;
+  image_url?: string | null;
+  note?: string | null;
+  captured_at: string;
+}
+
+export interface LiveSoRBenchmark {
+  id: string;
+  item_code: string;
+  description: string;
+  unit: string;
+  band_low: string | number;
+  band_high: string | number;
+  effective_rate?: string | number | null;
+  zone?: string;
+  record_status: string;
+}
+
+export interface LiveToolEventMessage {
+  type: "tool_event";
+  tool:
+    | "capture_evidence_frame"
+    | "get_baseline_context"
+    | "lookup_live_sor_benchmark"
+    | "finalize_live_inspection"
+    | string;
+  payload: Record<string, unknown>;
+}
+
+export type LiveServerMessage =
+  | LiveSessionStatusMessage
+  | LiveAudioMessage
+  | LiveTranscriptMessage
+  | LiveInterruptedMessage
+  | LiveToolEventMessage
+  | LiveErrorMessage;
+
+export interface LiveCaptionEntry {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  finished: boolean;
 }

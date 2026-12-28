@@ -92,8 +92,14 @@ export default function DashboardPage() {
 
         <div className="flex flex-wrap gap-2.5">
           <Link
-            href="/audits/hyd-001"
+            href="/live"
             className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0F2D24] transition-colors min-h-[44px]"
+          >
+            Start live walkthrough
+          </Link>
+          <Link
+            href="/audits/hyd-001"
+            className="inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-white px-4 py-2.5 text-sm font-semibold text-[#143A2E] hover:bg-emerald-50 transition-colors min-h-[44px]"
           >
             Open HYD-001 audit
           </Link>

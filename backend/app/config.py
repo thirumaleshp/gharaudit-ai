@@ -45,6 +45,10 @@ class Settings(BaseSettings):
         default="HIGH",
         description="Fixed thinking level for the subagent role.",
     )
+    LIVE_MODEL: str = Field(
+        default="gemini-4-live",
+        description="Gemini Live API model for real-time audio/video guided inspection.",
+    )
     PORT: int = Field(default=8080, description="HTTP server port.")
 
     @property
@@ -56,6 +60,11 @@ class Settings(BaseSettings):
     def DEMO_MEDIA_DIR(self) -> Path:
         """Absolute path to the demo media directory."""
         return APP_DIR / "data" / "demo"
+
+    @property
+    def UPLOADS_DIR(self) -> Path:
+        """Absolute path to the uploaded / live-captured media directory."""
+        return APP_DIR / "data" / "uploads"
 
     def get_model_for_role(self, role: AgentRole) -> str:
         """Return the configured model name for an agent role."""

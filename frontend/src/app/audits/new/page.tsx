@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { SeverityPill } from "@/components/StatusPill";
@@ -260,13 +261,23 @@ function NewAuditWizardInner() {
     <div className="space-y-6 max-w-4xl mx-auto">
       {/* Header + 3-Step Mobile Stepper */}
       <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6">
-        <h1 className="text-xl sm:text-2xl font-semibold text-[#143A2E]">
-          Start a new audit
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Upload inspection photos and a contractor quotation, or load the
-          HYD-001 synthetic test fixtures.
-        </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-semibold text-[#143A2E]">
+              Start a new audit
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Upload inspection photos and a contractor quotation, or load the
+              HYD-001 synthetic test fixtures.
+            </p>
+          </div>
+          <Link
+            href={`/live?propertyId=${encodeURIComponent(propertyId)}`}
+            className="inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-white px-3.5 py-2 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 transition-colors min-h-[44px] shrink-0"
+          >
+            Use live camera walkthrough
+          </Link>
+        </div>
 
         <ol className="mt-5 grid grid-cols-3 gap-2">
           {STEPS.map((s) => {
