@@ -24,6 +24,24 @@ const STEPS = [
   { num: 3, title: "Quotation & audit" },
 ];
 
+const ROOM_PRESETS = [
+  "Bedroom",
+  "Master Bedroom",
+  "Bathroom",
+  "Living Room",
+  "Kitchen",
+  "Balcony",
+] as const;
+
+interface LoggedIssue {
+  id: string;
+  room: string;
+  photoPreview: string;
+  photoLabel: string;
+  currentImageUrl?: string | null;
+  compareResult: CompareResponse;
+}
+
 function NewAuditWizardInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -43,7 +61,7 @@ function NewAuditWizardInner() {
     "/api/media/demo/hyd001_baseline_wall.png"
   );
 
-  // Step 2: Current evidence & visual compare
+  // Step 2: Current evidence & visual compare (supports multiple issues)
   const [currentFile, setCurrentFile] = useState<File | null>(null);
   const [currentPreset, setCurrentPreset] = useState<string | null>(null);
   const [currentPreview, setCurrentPreview] = useState<string | null>(null);
@@ -52,6 +70,8 @@ function NewAuditWizardInner() {
     null
   );
   const [compareError, setCompareError] = useState<string | null>(null);
+  const [loggedIssues, setLoggedIssues] = useState<LoggedIssue[]>([]);
+  const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
 
   // Step 3: Quotation upload & extract
   const [quoteFile, setQuoteFile] = useState<File | null>(null);
@@ -98,9 +118,16 @@ function NewAuditWizardInner() {
   };
 
   const runVisualCompare = useCallback(
-    async (opts: { file?: File | null; preset?: string | null }) => {
+    async (opts: {
+      file?: File | null;
+      preset?: string | null;
+      previewUrl: string;
+      photoLabel: string;
+      issueId: string;
+    }) => {
       setComparing(true);
       setCompareError(null);
+      setCompareResult(null);
       try {
         const fd = new FormData();
         fd.append("property_id", propertyId);
@@ -120,6 +147,20 @@ function NewAuditWizardInner() {
 
         const res = await compareInspectionImages(fd);
         setCompareResult(res);
+        setLoggedIssues((prev) => {
+          const entry: LoggedIssue = {
+            id: opts.issueId,
+            room,
+            photoPreview: opts.previewUrl,
+            photoLabel: opts.photoLabel,
+            currentImageUrl: res.current_image_url,
+            compareResult: res,
+          };
+          const exists = prev.some((item) => item.id === opts.issueId);
+          return exists
+            ? prev.map((item) => (item.id === opts.issueId ? entry : item))
+            : [...prev, entry];
+        });
       } catch (err) {
         setCompareError(
           err instanceof Error
@@ -135,21 +176,56 @@ function NewAuditWizardInner() {
 
   const handleCurrentUpload = (file: File | null) => {
     if (!file) return;
+    const previewUrl = URL.createObjectURL(file);
+    const issueId = activeIssueId ?? `issue-${Date.now()}`;
+    setActiveIssueId(issueId);
     setCurrentFile(file);
     setCurrentPreset(null);
-    setCurrentPreview(URL.createObjectURL(file));
-    void runVisualCompare({ file, preset: null });
+    setCurrentPreview(previewUrl);
+    void runVisualCompare({
+      file,
+      preset: null,
+      previewUrl,
+      photoLabel: file.name || "Camera photo",
+      issueId,
+    });
   };
 
-  const handleCurrentPreset = (preset: "hyd001_current_wall" | "hyd001_blurry_fixture") => {
-    setCurrentFile(null);
-    setCurrentPreset(preset);
-    setCurrentPreview(
+  const handleCurrentPreset = (
+    preset: "hyd001_current_wall" | "hyd001_blurry_fixture"
+  ) => {
+    const previewUrl =
       preset === "hyd001_current_wall"
         ? "/api/media/demo/hyd001_current_wall.png"
-        : "/api/media/demo/hyd001_blurry_fixture.png"
-    );
-    void runVisualCompare({ file: null, preset });
+        : "/api/media/demo/hyd001_blurry_fixture.png";
+    const issueId = activeIssueId ?? `issue-${Date.now()}`;
+    setActiveIssueId(issueId);
+    setCurrentFile(null);
+    setCurrentPreset(preset);
+    setCurrentPreview(previewUrl);
+    void runVisualCompare({
+      file: null,
+      preset,
+      previewUrl,
+      photoLabel: preset,
+      issueId,
+    });
+  };
+
+  const handleStartAnotherIssue = () => {
+    setActiveIssueId(`issue-${Date.now()}`);
+    setCurrentFile(null);
+    setCurrentPreset(null);
+    setCurrentPreview(null);
+    setCompareResult(null);
+    setCompareError(null);
+  };
+
+  const handleRemoveLoggedIssue = (issueId: string) => {
+    setLoggedIssues((prev) => prev.filter((item) => item.id !== issueId));
+    if (activeIssueId === issueId) {
+      handleStartAnotherIssue();
+    }
   };
 
   const runQuotationExtraction = useCallback(
@@ -233,19 +309,34 @@ function NewAuditWizardInner() {
     setRunningAudit(true);
     setRunError(null);
     try {
+      const combinedFindings =
+        loggedIssues.length > 0
+          ? loggedIssues.flatMap((issue, issueIdx) =>
+              (issue.compareResult.findings ?? []).map((f, fIdx) => ({
+                ...f,
+                finding_id:
+                  f.finding_id || `ISS${issueIdx + 1}-F${fIdx + 1}`,
+                room: f.room || issue.room,
+              }))
+            )
+          : compareResult?.findings ?? [];
+
+      const latestIssue = loggedIssues[loggedIssues.length - 1];
       const result = await runDeterministicAudit({
         property_id: propertyId,
         room,
         zone: selectedProperty?.zone ?? "GHMC",
         baseline_image_url:
           compareResult?.baseline_image_url ??
+          latestIssue?.compareResult.baseline_image_url ??
           (baselinePreset
             ? `/api/media/demo/${baselinePreset}.png`
             : undefined),
         current_image_url:
           compareResult?.current_image_url ??
+          latestIssue?.currentImageUrl ??
           (currentPreset ? `/api/media/demo/${currentPreset}.png` : undefined),
-        inspection_findings: compareResult?.findings ?? [],
+        inspection_findings: combinedFindings,
         quotation,
       });
       router.push(`/audits/${encodeURIComponent(result.audit_id)}`);
@@ -389,9 +480,10 @@ function NewAuditWizardInner() {
             <input
               type="file"
               accept="image/*"
-              onChange={(e) =>
-                handleBaselineUpload(e.target.files?.[0] ?? null)
-              }
+              onChange={(e) => {
+                handleBaselineUpload(e.target.files?.[0] ?? null);
+                e.currentTarget.value = "";
+              }}
               className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#143A2E] file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0F2D24]"
             />
 
@@ -468,15 +560,64 @@ function NewAuditWizardInner() {
           </div>
 
           <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/70 p-4 space-y-3">
-            <label className="block text-xs font-medium text-slate-700">
-              Or upload your own current photo
-            </label>
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => handleCurrentUpload(e.target.files?.[0] ?? null)}
-              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#143A2E] file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0F2D24]"
-            />
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <label
+                htmlFor="step2-room"
+                className="text-xs font-medium text-slate-700"
+              >
+                Room for this issue
+              </label>
+              <select
+                id="step2-room"
+                value={
+                  ROOM_PRESETS.includes(room as (typeof ROOM_PRESETS)[number])
+                    ? room
+                    : ROOM_PRESETS[0]
+                }
+                onChange={(e) => setRoom(e.target.value)}
+                className="rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[38px]"
+              >
+                {ROOM_PRESETS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2D24] cursor-pointer min-h-[44px] transition-colors">
+                {currentPreview ? "Retake photo (camera)" : "Take photo (camera)"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={comparing}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    e.currentTarget.value = "";
+                    handleCurrentUpload(f);
+                  }}
+                  className="sr-only"
+                />
+              </label>
+
+              <label className="inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-white px-4 py-2.5 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 cursor-pointer min-h-[44px] transition-colors">
+                {currentPreview ? "Choose another photo" : "Upload from gallery"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={comparing}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    e.currentTarget.value = "";
+                    handleCurrentUpload(f);
+                  }}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
             {currentPreview && (
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <div className="rounded-xl overflow-hidden border border-[#E2E5DF] bg-white">
@@ -493,12 +634,13 @@ function NewAuditWizardInner() {
                 <div className="rounded-xl overflow-hidden border border-[#E2E5DF] bg-white">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
+                    key={currentPreview}
                     src={currentPreview}
                     alt="Current"
                     className="w-full h-36 object-cover"
                   />
                   <div className="px-2.5 py-1.5 text-xs text-slate-600 truncate">
-                    Current ({currentFile?.name ?? currentPreset})
+                    Current · {room} ({currentFile?.name ?? currentPreset})
                   </div>
                 </div>
               </div>
@@ -569,6 +711,65 @@ function NewAuditWizardInner() {
                   )}
                 </div>
               ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                <p className="text-xs text-emerald-950 font-medium">
+                  Issue checked and saved ({loggedIssues.length} logged). Want to
+                  inspect another spot or room?
+                </p>
+                <button
+                  type="button"
+                  onClick={handleStartAnotherIssue}
+                  className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] min-h-[40px]"
+                >
+                  + Add another issue
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loggedIssues.length > 0 && (
+            <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/60 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[#143A2E] uppercase tracking-wide">
+                  Logged issues ({loggedIssues.length})
+                </h3>
+                {!compareResult && (
+                  <span className="text-xs text-slate-600">
+                    Ready for next photo above
+                  </span>
+                )}
+              </div>
+              <div className="space-y-2">
+                {loggedIssues.map((item, i) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center gap-3 rounded-xl border border-[#E2E5DF] bg-white p-2.5"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={item.photoPreview}
+                      alt={`Issue ${i + 1} in ${item.room}`}
+                      className="h-12 w-14 rounded-lg object-cover border border-[#E2E5DF] shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[#18231F] truncate">
+                        Issue #{i + 1} · {item.room}
+                      </p>
+                      <p className="text-xs text-slate-600 truncate">
+                        {item.compareResult.findings.length} finding(s) ·{" "}
+                        {item.photoLabel}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveLoggedIssue(item.id)}
+                      className="text-xs font-medium text-rose-700 hover:underline px-2 py-1 shrink-0"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -640,7 +841,11 @@ function NewAuditWizardInner() {
             <input
               type="file"
               accept=".pdf,image/*"
-              onChange={(e) => handleQuoteUpload(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                e.currentTarget.value = "";
+                handleQuoteUpload(f);
+              }}
               className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#143A2E] file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0F2D24]"
             />
             {quoteFile && (

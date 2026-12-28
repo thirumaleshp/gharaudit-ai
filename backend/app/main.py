@@ -472,7 +472,10 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
         form = await request.form()
         room = str(form.get("room") or "Master Bedroom")
         property_id = str(form.get("property_id") or "HYD-001")
-        use_demo_blurry = _parse_bool(form.get("use_demo_blurry"))
+        current_preset = str(form.get("current_preset") or "").strip().lower()
+        use_demo_blurry = _parse_bool(form.get("use_demo_blurry")) or (
+            current_preset == "hyd001_blurry_fixture"
+        )
         if form.get("use_live_gemini") is not None:
             use_live_gemini = _parse_bool(form.get("use_live_gemini"))
 
@@ -492,10 +495,28 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
             body = {}
         room = str(body.get("room") or "Master Bedroom")
         property_id = str(body.get("property_id") or "HYD-001")
-        use_demo_blurry = _parse_bool(body.get("use_demo_blurry"))
+        current_preset = str(body.get("current_preset") or "").strip().lower()
+        use_demo_blurry = _parse_bool(body.get("use_demo_blurry")) or (
+            current_preset == "hyd001_blurry_fixture"
+        )
         filename_hint = str(body.get("filename_hint") or "")
         if "use_live_gemini" in body:
             use_live_gemini = _parse_bool(body.get("use_live_gemini"))
+
+    saved_baseline_url: str | None = None
+    saved_current_url: str | None = None
+    if baseline_bytes is not None:
+        photo_dir = settings.UPLOADS_DIR / "audit_photos"
+        photo_dir.mkdir(parents=True, exist_ok=True)
+        b_name = f"base_{uuid.uuid4().hex[:10]}.jpg"
+        (photo_dir / b_name).write_bytes(baseline_bytes)
+        saved_baseline_url = f"/api/media/uploads/audit_photos/{b_name}"
+    if current_bytes is not None:
+        photo_dir = settings.UPLOADS_DIR / "audit_photos"
+        photo_dir.mkdir(parents=True, exist_ok=True)
+        c_name = f"curr_{uuid.uuid4().hex[:10]}.jpg"
+        (photo_dir / c_name).write_bytes(current_bytes)
+        saved_current_url = f"/api/media/uploads/audit_photos/{c_name}"
 
     # Load demo assets when requested or when no files were uploaded
     if use_demo_blurry:
@@ -503,14 +524,17 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
         if blurry_path.exists():
             current_bytes = blurry_path.read_bytes()
         filename_hint = filename_hint or "hyd001_blurry_fixture.png"
+        saved_current_url = saved_current_url or "/api/media/demo/hyd001_blurry_fixture.png"
         use_live_gemini = False
     elif current_bytes is None:
         base_path = settings.DEMO_MEDIA_DIR / "hyd001_baseline_wall.png"
         curr_path = settings.DEMO_MEDIA_DIR / "hyd001_current_wall.png"
         if base_path.exists() and baseline_bytes is None:
             baseline_bytes = base_path.read_bytes()
+            saved_baseline_url = saved_baseline_url or "/api/media/demo/hyd001_baseline_wall.png"
         if curr_path.exists():
             current_bytes = curr_path.read_bytes()
+            saved_current_url = saved_current_url or "/api/media/demo/hyd001_current_wall.png"
         filename_hint = filename_hint or "hyd001_current_wall.png"
         use_live_gemini = False
 
@@ -531,7 +555,11 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
         ),
         "is_synthetic": result["is_synthetic"],
         "evidence_quality": result["evidence_quality"],
+        "unable_to_assess": result["evidence_quality"] == "low",
+        "warning": result["uncertainty_note"] if result["evidence_quality"] == "low" else None,
         "sharpness_score": result.get("sharpness_score"),
+        "baseline_image_url": saved_baseline_url,
+        "current_image_url": saved_current_url,
         "summary": result["summary"],
         "uncertainty_note": result["uncertainty_note"],
         "recommended_next_inspection": result["recommended_next_inspection"],
@@ -553,9 +581,15 @@ async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
     if "multipart/form-data" in content_type:
         form = await request.form()
         demo_case = str(form.get("demo_case") or "") or None
+        quotation_preset = str(form.get("quotation_preset") or "").strip().lower()
+        if not demo_case and quotation_preset:
+            if "bad_math" in quotation_preset:
+                demo_case = "bad-math"
+            else:
+                demo_case = "hyd-001"
         if form.get("use_live_gemini") is not None:
             use_live_gemini = _parse_bool(form.get("use_live_gemini"))
-        upload = form.get("quotation_file")
+        upload = form.get("quotation_file") or form.get("file")
         if upload is not None and hasattr(upload, "read"):
             file_bytes = await _read_upload_limited(upload, MAX_UPLOAD_BYTES)
             filename = getattr(upload, "filename", "") or ""
@@ -815,6 +849,13 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                         )
                     )
             elif msg_type == "capture_manual":
+                data_b64 = msg.get("data")
+                if isinstance(data_b64, str) and data_b64:
+                    raw = _decode_b64_payload(data_b64)
+                    state.latest_frame_bytes = raw
+                    live_request_queue.send_realtime(
+                        types.Blob(mime_type="image/jpeg", data=raw)
+                    )
                 room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
                 note = str(
                     msg.get("note")
@@ -834,6 +875,37 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                             "payload": res,
                         }
                     )
+                else:
+                    live_request_queue.send_content(
+                        types.Content(
+                            role="user",
+                            parts=[
+                                types.Part.from_text(
+                                    text=(
+                                        f"I just captured a fresh photo for {room_name} "
+                                        f"(frame {res.get('finding_id', '')}). Please inspect this "
+                                        "latest image and tell me briefly what visible issue you see."
+                                    )
+                                )
+                            ],
+                        )
+                    )
+            elif msg_type == "new_issue":
+                room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
+                issue_num = len(state.captured_frames) + 1
+                live_request_queue.send_content(
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_text(
+                                text=(
+                                    f"Now let's log another issue (#{issue_num}) in {room_name}. "
+                                    "Ignore the previous photo and look at the new live camera feed."
+                                )
+                            )
+                        ],
+                    )
+                )
             elif msg_type == "finalize":
                 summary = str(msg.get("summary") or "Live guided inspection completed.")
                 tools_map["finalize_live_inspection"](property_id, summary)

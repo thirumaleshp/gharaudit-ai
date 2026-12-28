@@ -202,6 +202,9 @@ export default function LiveInspectorStudio() {
       if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
         return null;
       }
+      if (video.paused && video.srcObject) {
+        void video.play().catch(() => undefined);
+      }
       source = video;
       srcWidth = video.videoWidth;
       srcHeight = video.videoHeight;
@@ -336,12 +339,18 @@ export default function LiveInspectorStudio() {
 
           if (msg.tool === "capture_evidence_frame") {
             const sharpnessOk = asBoolean(
-              p.sharpness_ok ?? p.image_quality_ok,
+              p.sharpness_ok ?? p.image_quality_ok ?? (p.is_blurry === undefined ? true : !p.is_blurry),
               true
             );
+            const rawImageUrl = asString(
+              p.image_url ?? p.thumbnail_url ?? p.media_url
+            );
+            const cacheBustedUrl = rawImageUrl
+              ? `${rawImageUrl}${rawImageUrl.includes("?") ? "&" : "?"}t=${Date.now()}`
+              : lastFrameDataUrlRef.current;
             const item: LiveEvidenceItem = {
               id: asString(
-                p.evidence_id ?? p.frame_id ?? p.id,
+                p.finding_id ?? p.evidence_id ?? p.frame_id ?? p.id,
                 `ev-${Date.now()}`
               ),
               room: asString(p.room_name ?? p.room, room),
@@ -355,10 +364,8 @@ export default function LiveInspectorStudio() {
                 p.sharpness_label,
                 sharpnessOk ? "Sharp" : "Blurry — retake"
               ),
-              image_url:
-                asString(p.image_url ?? p.thumbnail_url ?? p.media_url) ||
-                lastFrameDataUrlRef.current,
-              note: asString(p.note ?? p.summary ?? p.visible_change) || null,
+              image_url: cacheBustedUrl,
+              note: asString(p.note ?? p.summary ?? p.description ?? p.visible_change) || null,
               captured_at: new Date().toLocaleTimeString("en-IN", {
                 hour: "2-digit",
                 minute: "2-digit",
@@ -542,12 +549,41 @@ export default function LiveInspectorStudio() {
   const handleManualCapture = () => {
     setShutterFlash(true);
     window.setTimeout(() => setShutterFlash(false), 180);
+    if (feedMode === "camera" && videoRef.current?.paused) {
+      void videoRef.current.play().catch(() => undefined);
+    }
+    const b64 = captureCurrentFrameBase64();
+    setIsInspecting(true);
+    sendJson({
+      type: "capture_manual",
+      room_name: room,
+      ...(b64 ? { data: b64 } : {}),
+    });
+  };
+
+  const handleAddAnotherIssue = () => {
+    if (feedMode === "camera" && videoRef.current) {
+      if (cameraStreamRef.current && videoRef.current.srcObject !== cameraStreamRef.current) {
+        videoRef.current.srcObject = cameraStreamRef.current;
+      }
+      void videoRef.current.play().catch(() => undefined);
+    }
+    setIsInspecting(false);
+    setStatusMessage(`Ready for next issue in ${room}. Point camera and capture or speak.`);
+    setCaptions((prev) => [
+      ...prev.slice(-19),
+      {
+        id: `issue-${Date.now()}`,
+        role: "user",
+        text: `Starting next issue in ${room}.`,
+        finished: true,
+      },
+    ]);
     const b64 = captureCurrentFrameBase64();
     if (b64) {
       sendJson({ type: "video", data: b64 });
     }
-    setIsInspecting(true);
-    sendJson({ type: "capture_manual", room_name: room });
+    sendJson({ type: "new_issue", room_name: room });
   };
 
   const handleSendText = (e: FormEvent) => {
@@ -902,13 +938,21 @@ export default function LiveInspectorStudio() {
               onClick={handleManualCapture}
               className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#0F2D24] transition-colors min-h-[44px]"
             >
-              Capture frame
+              Capture & check
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddAnotherIssue}
+              className="inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-emerald-50/70 px-3 py-2.5 text-xs font-semibold text-[#143A2E] hover:bg-emerald-100 transition-colors min-h-[44px]"
+            >
+              + Add issue
             </button>
 
             <button
               type="button"
               onClick={() => void handleEndSession()}
-              className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 transition-colors min-h-[44px]"
+              className="col-span-2 sm:col-span-4 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 transition-colors min-h-[40px]"
             >
               End session
             </button>
