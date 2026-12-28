@@ -10,7 +10,7 @@ import {
 } from "react";
 import { LiveAudioEngine } from "@/components/live/audioEngine";
 import { SeverityPill } from "@/components/StatusPill";
-import { getProperties } from "@/lib/api";
+import { createProperty, getProperties } from "@/lib/api";
 import { formatINRCompact } from "@/lib/format";
 import type {
   LiveCaptionEntry,
@@ -66,6 +66,19 @@ export default function LiveInspectorStudio() {
   const [properties, setProperties] = useState<PropertySummary[]>([]);
   const [propertyId, setPropertyId] = useState(initialPropId);
   const [room, setRoom] = useState<string>(ROOM_OPTIONS[0]);
+  const [customRooms, setCustomRooms] = useState<string[]>([]);
+  const [newRoomInput, setNewRoomInput] = useState("");
+  const [showAddRoom, setShowAddRoom] = useState(false);
+
+  // Quick inline Add Property form
+  const [showAddProperty, setShowAddProperty] = useState(false);
+  const [newPropName, setNewPropName] = useState("");
+  const [newPropCity, setNewPropCity] = useState("Hyderabad");
+  const [newPropZone, setNewPropZone] = useState<"GHMC" | "Non-GHMC">("GHMC");
+  const [newPropRooms, setNewPropRooms] = useState(
+    "Master Bedroom, Living Room, Bathroom, Kitchen"
+  );
+  const [creatingProp, setCreatingProp] = useState(false);
 
   const [phase, setPhase] = useState<SessionPhase>("gate");
   const [feedMode, setFeedMode] = useState<FeedMode>("camera");
@@ -622,6 +635,60 @@ export default function LiveInspectorStudio() {
 
   const selectedProperty = properties.find((p) => p.property_id === propertyId);
 
+  const availableRooms = Array.from(
+    new Set([
+      ...(selectedProperty?.rooms ?? []),
+      ...ROOM_OPTIONS,
+      ...customRooms,
+      ...(room ? [room] : []),
+    ])
+  );
+
+  const handleAddCustomRoom = () => {
+    const trimmed = newRoomInput.trim();
+    if (!trimmed) return;
+    setCustomRooms((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setRoom(trimmed);
+    setNewRoomInput("");
+    setShowAddRoom(false);
+  };
+
+  const handleQuickCreateProperty = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedName = newPropName.trim();
+    if (!trimmedName) {
+      setErrorMessage("Please enter a property name.");
+      return;
+    }
+    setCreatingProp(true);
+    setErrorMessage(null);
+    try {
+      const parsedRooms = newPropRooms
+        .split(",")
+        .map((r) => r.trim())
+        .filter(Boolean);
+      const created = await createProperty({
+        name: trimmedName,
+        city: newPropCity.trim() || "Hyderabad",
+        zone: newPropZone,
+        rooms: parsedRooms.length > 0 ? parsedRooms : [...ROOM_OPTIONS],
+      });
+      setProperties((prev) => [created, ...prev]);
+      setPropertyId(created.property_id);
+      if (created.rooms?.length) {
+        setRoom(created.rooms[0]);
+      }
+      setNewPropName("");
+      setShowAddProperty(false);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not create property."
+      );
+    } finally {
+      setCreatingProp(false);
+    }
+  };
+
   const activityLabel =
     phase === "connecting"
       ? "Connecting"
@@ -656,17 +723,34 @@ export default function LiveInspectorStudio() {
 
         <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                htmlFor="live-property"
-                className="block text-xs font-medium text-slate-600 mb-1.5"
-              >
-                Property
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="live-property"
+                  className="block text-xs font-medium text-slate-600"
+                >
+                  Property
+                </label>
+                <button
+                  type="button"
+                  disabled={phase === "connecting"}
+                  onClick={() => setShowAddProperty((v) => !v)}
+                  className="text-xs font-semibold text-[#143A2E] hover:underline"
+                >
+                  {showAddProperty ? "Cancel" : "+ Add property"}
+                </button>
+              </div>
               <select
                 id="live-property"
                 value={propertyId}
-                onChange={(e) => setPropertyId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setPropertyId(nextId);
+                  const found = properties.find((p) => p.property_id === nextId);
+                  if (found?.rooms?.length) {
+                    setRoom(found.rooms[0]);
+                  }
+                }}
                 disabled={phase === "connecting"}
                 className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
               >
@@ -684,13 +768,23 @@ export default function LiveInspectorStudio() {
               </select>
             </div>
 
-            <div>
-              <label
-                htmlFor="live-room"
-                className="block text-xs font-medium text-slate-600 mb-1.5"
-              >
-                Starting room
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="live-room"
+                  className="block text-xs font-medium text-slate-600"
+                >
+                  Starting room
+                </label>
+                <button
+                  type="button"
+                  disabled={phase === "connecting"}
+                  onClick={() => setShowAddRoom((v) => !v)}
+                  className="text-xs font-semibold text-[#143A2E] hover:underline"
+                >
+                  {showAddRoom ? "Cancel" : "+ Add room"}
+                </button>
+              </div>
               <select
                 id="live-room"
                 value={room}
@@ -698,14 +792,102 @@ export default function LiveInspectorStudio() {
                 disabled={phase === "connecting"}
                 className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
               >
-                {ROOM_OPTIONS.map((r) => (
+                {availableRooms.map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>
                 ))}
               </select>
+              {showAddRoom && (
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newRoomInput}
+                    onChange={(e) => setNewRoomInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddCustomRoom();
+                      }
+                    }}
+                    placeholder="e.g. Balcony, Pooja Room"
+                    className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomRoom}
+                    disabled={!newRoomInput.trim()}
+                    className="rounded-xl bg-[#143A2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[40px] shrink-0"
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
             </div>
           </div>
+
+          {showAddProperty && (
+            <form
+              onSubmit={(e) => void handleQuickCreateProperty(e)}
+              className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3"
+            >
+              <p className="text-xs font-semibold text-[#143A2E]">
+                Add a new property
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={newPropName}
+                  onChange={(e) => setNewPropName(e.target.value)}
+                  placeholder="Property name (e.g. Jubilee Hills 3BHK)"
+                  required
+                  className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newPropCity}
+                    onChange={(e) => setNewPropCity(e.target.value)}
+                    placeholder="City"
+                    className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                  />
+                  <select
+                    value={newPropZone}
+                    onChange={(e) =>
+                      setNewPropZone(e.target.value as "GHMC" | "Non-GHMC")
+                    }
+                    className="rounded-xl border border-[#E2E5DF] bg-white px-2.5 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                  >
+                    <option value="GHMC">GHMC</option>
+                    <option value="Non-GHMC">Non-GHMC</option>
+                  </select>
+                </div>
+              </div>
+              <input
+                type="text"
+                value={newPropRooms}
+                onChange={(e) => setNewPropRooms(e.target.value)}
+                placeholder="Rooms (comma-separated, e.g. Hall, Balcony, Pooja Room)"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddProperty(false)}
+                  className="rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 min-h-[38px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingProp}
+                  className="rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-60 min-h-[38px]"
+                >
+                  {creatingProp ? "Saving..." : "Save property"}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] p-4 text-sm text-slate-700 leading-relaxed">
             <p className="font-medium text-[#18231F]">Privacy notice</p>
@@ -771,7 +953,7 @@ export default function LiveInspectorStudio() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="active-room-select" className="sr-only">
             Active room
           </label>
@@ -781,14 +963,47 @@ export default function LiveInspectorStudio() {
             onChange={(e) => setRoom(e.target.value)}
             className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[36px]"
           >
-            {ROOM_OPTIONS.map((r) => (
+            {availableRooms.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={() => setShowAddRoom((v) => !v)}
+            className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-[#F7F7F4] min-h-[36px]"
+          >
+            + Room
+          </button>
         </div>
       </div>
+
+      {showAddRoom && (
+        <div className="flex gap-2 rounded-xl border border-[#E2E5DF] bg-white p-2.5">
+          <input
+            type="text"
+            value={newRoomInput}
+            onChange={(e) => setNewRoomInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAddCustomRoom();
+              }
+            }}
+            placeholder="Add custom room (e.g. Balcony, Pooja Room, Terrace)"
+            className="flex-1 min-w-0 rounded-lg border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-1.5 text-xs focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[38px]"
+          />
+          <button
+            type="button"
+            onClick={handleAddCustomRoom}
+            disabled={!newRoomInput.trim()}
+            className="rounded-lg bg-[#143A2E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[38px] shrink-0"
+          >
+            Add
+          </button>
+        </div>
+      )}
 
       {errorMessage && (
         <div
