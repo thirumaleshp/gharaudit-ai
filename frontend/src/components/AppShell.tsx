@@ -1,0 +1,211 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+
+interface NavItem {
+  href: string;
+  label: string;
+  mobileLabel: string;
+  match: (pathname: string) => boolean;
+  icon: (active: boolean) => ReactNode;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    href: "/",
+    label: "Dashboard",
+    mobileLabel: "Dashboard",
+    match: (p) => p === "/",
+    icon: (active) => (
+      <svg
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={active ? 2.1 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="3" y="3" width="7" height="9" rx="1.5" />
+        <rect x="14" y="3" width="7" height="5" rx="1.5" />
+        <rect x="14" y="12" width="7" height="9" rx="1.5" />
+        <rect x="3" y="16" width="7" height="5" rx="1.5" />
+      </svg>
+    ),
+  },
+  {
+    href: "/properties",
+    label: "Properties",
+    mobileLabel: "Properties",
+    match: (p) => p.startsWith("/properties"),
+    icon: (active) => (
+      <svg
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={active ? 2.1 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M3 10.5L12 3l9 7.5" />
+        <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+        <path d="M9.5 21v-6h5v6" />
+      </svg>
+    ),
+  },
+  {
+    href: "/audits/new",
+    label: "New audit",
+    mobileLabel: "New audit",
+    match: (p) => p.startsWith("/audits"),
+    icon: (active) => (
+      <svg
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={active ? 2.1 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 8v8" />
+        <path d="M8 12h8" />
+      </svg>
+    ),
+  },
+  {
+    href: "/rates",
+    label: "SoR rates",
+    mobileLabel: "SoR rates",
+    match: (p) => p.startsWith("/rates"),
+    icon: (active) => (
+      <svg
+        className="h-5 w-5"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={active ? 2.1 : 1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M4 6h16" />
+        <path d="M4 12h16" />
+        <path d="M4 18h10" />
+        <circle cx="18" cy="18" r="2.5" />
+      </svg>
+    ),
+  },
+];
+
+export default function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname() || "/";
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-hidden">
+      {/* Persistent Top Header */}
+      <header className="sticky top-0 z-40 bg-[#143A2E] text-white border-b border-[#0E2B22]">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 rounded-lg"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/15">
+              <svg
+                className="h-5 w-5 text-white"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.9}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M3 10.5L12 3l9 7.5" />
+                <path d="M5 9.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+                <path d="M9.5 14.5L11.2 16.2L14.8 12.5" />
+              </svg>
+            </span>
+            <span className="text-base font-semibold tracking-normal truncate sm:text-[17px]">
+              GharAudit AI
+            </span>
+          </Link>
+
+          {/* Desktop Navigation */}
+          <nav
+            aria-label="Primary"
+            className="hidden md:flex items-center gap-1"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = item.match(pathname);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-[15px] font-medium tracking-normal transition-colors min-h-[44px] ${
+                    active
+                      ? "bg-white text-[#143A2E]"
+                      : "text-emerald-100/90 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {item.icon(active)}
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          {/* Quick Demo Audit Shortcut */}
+          <div className="flex items-center">
+            <Link
+              href="/audits/hyd-001"
+              className="inline-flex items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm font-medium tracking-normal text-white border border-white/20 hover:bg-white/20 transition-colors min-h-[44px] whitespace-nowrap"
+            >
+              <span className="hidden sm:inline">Open HYD-001 audit</span>
+              <span className="sm:hidden">HYD-001 audit</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content with safe bottom padding for mobile bottom nav */}
+      <main className="flex-1 w-full mx-auto max-w-7xl px-4 pt-6 pb-24 sm:px-6 md:pb-12 lg:px-8">
+        {children}
+      </main>
+
+      {/* Sticky Thumb-Friendly Mobile Bottom Navigation (< md) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E2E5DF] bg-white/95 backdrop-blur-md pb-safe"
+      >
+        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+          {NAV_ITEMS.map((item) => {
+            const active = item.match(pathname);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex flex-col items-center justify-center gap-0.5 text-xs font-medium tracking-normal transition-colors min-h-[44px] ${
+                  active
+                    ? "text-[#143A2E] font-semibold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <span
+                  className={`flex items-center justify-center rounded-full px-3 py-1 transition-colors ${
+                    active ? "bg-[#143A2E]/10 text-[#143A2E]" : ""
+                  }`}
+                >
+                  {item.icon(active)}
+                </span>
+                <span className="truncate">{item.mobileLabel}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}

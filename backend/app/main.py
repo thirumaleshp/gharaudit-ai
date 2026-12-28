@@ -5,16 +5,21 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
+from app.agent.orchestrator import run_full_audit_pipeline
+from app.agent.tools import generate_repair_request
 from app.config import get_settings
 from app.pricing.engine import audit_quotation
 from app.pricing.rate_card import get_by_code, list_records
 from app.schemas.common import Zone
 from app.schemas.quotation import Quotation, QuotationLineItem
 from app.schemas.sor import SoRRecord
+from app.services.gemini_service import analyze_inspection_pair, extract_quotation_document
+from app.services.store import store
 
 APP_VERSION = "0.1.0"
 TWO_DP = Decimal("0.01")
@@ -47,6 +52,40 @@ app.mount(
 )
 
 
+# ---------------------------------------------------------------------------
+# Request Schemas
+# ---------------------------------------------------------------------------
+
+
+class CreatePropertyRequest(BaseModel):
+    name: str = Field(..., min_length=1)
+    city: str = Field(default="Hyderabad")
+    zone: str = Field(default="GHMC")
+    rooms: list[str] = Field(
+        default_factory=lambda: ["Master Bedroom", "Living Room", "Bathroom", "Kitchen"]
+    )
+
+
+class RunAuditRequest(BaseModel):
+    property_id: str = Field(default="HYD-001")
+    property_name: str | None = None
+    city: str | None = None
+    zone: str | None = None
+    inspection_findings: list[dict[str, Any]] | None = None
+    quotation: dict[str, Any]
+    media: dict[str, Any] | None = None
+    analysis_mode: str = Field(default="synthetic_replay")
+    owner_name: str = Field(default="Property Owner")
+    contractor_name: str | None = None
+
+
+class RepairRequestDraftPayload(BaseModel):
+    channel: str = Field(default="whatsapp")
+    custom_notes: str = Field(default="")
+    owner_name: str = Field(default="Property Owner")
+    contractor_name: str | None = None
+
+
 def _fmt2(value: Decimal | None) -> str | None:
     if value is None:
         return None
@@ -57,6 +96,12 @@ def _fmt4(value: Decimal | None) -> str | None:
     if value is None:
         return None
     return f"{value.quantize(FOUR_DP, rounding=ROUND_HALF_UP):.4f}"
+
+
+def _parse_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _build_hyd001_quotation() -> Quotation:
@@ -127,6 +172,11 @@ def _build_hyd001_quotation() -> Quotation:
             ),
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Sprint 1 Endpoints (100% Backward-Compatible)
+# ---------------------------------------------------------------------------
 
 
 @app.get("/api/health")
@@ -298,4 +348,245 @@ def get_hyd001_demo_audit() -> dict[str, Any]:
             "unsupported_by_evidence_count": unsupported_by_evidence_count,
         },
         "line_audits": line_audits,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sprint 2-3 Endpoints: Properties & Full Audit Workflow
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/v1/properties")
+def list_properties() -> dict[str, Any]:
+    """List all tracked properties with latest audit summaries."""
+    items = store.list_properties()
+    return {"count": len(items), "items": items}
+
+
+@app.post("/api/v1/properties", status_code=status.HTTP_201_CREATED)
+def create_property(payload: CreatePropertyRequest) -> dict[str, Any]:
+    """Create a new property record."""
+    return store.create_property(
+        name=payload.name,
+        city=payload.city,
+        zone=payload.zone,
+        rooms=payload.rooms,
+    )
+
+
+@app.get("/api/v1/properties/{property_id}")
+def get_property_detail(property_id: str) -> dict[str, Any]:
+    """Return full property detail including chronological timeline and audits."""
+    prop = store.get_property(property_id)
+    if not prop:
+        raise HTTPException(status_code=404, detail=f"Property '{property_id}' not found.")
+    return prop
+
+
+@app.get("/api/v1/audits")
+def list_audits() -> dict[str, Any]:
+    """List recent audit summaries."""
+    items = store.list_audits()
+    return {"count": len(items), "items": items}
+
+
+@app.get("/api/v1/audits/{audit_id}")
+def get_audit_detail(audit_id: str) -> dict[str, Any]:
+    """Return complete audit detail including inspection findings, quotation, tool trace, and drafts."""
+    audit = store.get_audit(audit_id)
+    if not audit:
+        raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    return audit
+
+
+@app.post("/api/v1/audits/compare")
+async def compare_inspection_photos(request: Request) -> dict[str, Any]:
+    """Compare baseline and current inspection photos (multipart upload OR JSON demo trigger)."""
+    content_type = request.headers.get("content-type", "").lower()
+    baseline_bytes: bytes | None = None
+    current_bytes: bytes | None = None
+    room = "Master Bedroom"
+    property_id = "HYD-001"
+    filename_hint = ""
+    use_demo_blurry = False
+    use_live_gemini = True
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        room = str(form.get("room") or "Master Bedroom")
+        property_id = str(form.get("property_id") or "HYD-001")
+        use_demo_blurry = _parse_bool(form.get("use_demo_blurry"))
+        if form.get("use_live_gemini") is not None:
+            use_live_gemini = _parse_bool(form.get("use_live_gemini"))
+
+        baseline_upload = form.get("baseline_file")
+        current_upload = form.get("current_file")
+        if baseline_upload is not None and hasattr(baseline_upload, "read"):
+            baseline_bytes = await baseline_upload.read()
+        if current_upload is not None and hasattr(current_upload, "read"):
+            current_bytes = await current_upload.read()
+            filename_hint = getattr(current_upload, "filename", "") or ""
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        room = str(body.get("room") or "Master Bedroom")
+        property_id = str(body.get("property_id") or "HYD-001")
+        use_demo_blurry = _parse_bool(body.get("use_demo_blurry"))
+        filename_hint = str(body.get("filename_hint") or "")
+        if "use_live_gemini" in body:
+            use_live_gemini = _parse_bool(body.get("use_live_gemini"))
+
+    # Load demo assets when requested or when no files were uploaded
+    if use_demo_blurry:
+        blurry_path = settings.DEMO_MEDIA_DIR / "hyd001_blurry_fixture.png"
+        if blurry_path.exists():
+            current_bytes = blurry_path.read_bytes()
+        filename_hint = filename_hint or "hyd001_blurry_fixture.png"
+        use_live_gemini = False
+    elif current_bytes is None:
+        base_path = settings.DEMO_MEDIA_DIR / "hyd001_baseline_wall.png"
+        curr_path = settings.DEMO_MEDIA_DIR / "hyd001_current_wall.png"
+        if base_path.exists() and baseline_bytes is None:
+            baseline_bytes = base_path.read_bytes()
+        if curr_path.exists():
+            current_bytes = curr_path.read_bytes()
+        filename_hint = filename_hint or "hyd001_current_wall.png"
+        use_live_gemini = False
+
+    result = analyze_inspection_pair(
+        baseline_bytes=baseline_bytes,
+        current_bytes=current_bytes,
+        room_name=room,
+        filename_hint=filename_hint,
+        use_live_gemini=use_live_gemini,
+    )
+    return {
+        "property_id": property_id,
+        "room": room,
+        "analysis_mode": result["analysis_mode"],
+        "is_synthetic": result["is_synthetic"],
+        "evidence_quality": result["evidence_quality"],
+        "sharpness_score": result.get("sharpness_score"),
+        "summary": result["summary"],
+        "uncertainty_note": result["uncertainty_note"],
+        "recommended_next_inspection": result["recommended_next_inspection"],
+        "inspection_findings": result["findings"],
+        "findings": result["findings"],
+    }
+
+
+@app.post("/api/v1/audits/extract-quotation")
+async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
+    """Extract editable structured quotation lines (multipart upload OR JSON demo trigger)."""
+    content_type = request.headers.get("content-type", "").lower()
+    file_bytes: bytes | None = None
+    filename = ""
+    demo_case: str | None = None
+    use_live_gemini = True
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        demo_case = str(form.get("demo_case") or "") or None
+        if form.get("use_live_gemini") is not None:
+            use_live_gemini = _parse_bool(form.get("use_live_gemini"))
+        upload = form.get("quotation_file")
+        if upload is not None and hasattr(upload, "read"):
+            file_bytes = await upload.read()
+            filename = getattr(upload, "filename", "") or ""
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        demo_case = body.get("demo_case")
+        filename = str(body.get("filename") or "")
+        if "use_live_gemini" in body:
+            use_live_gemini = _parse_bool(body.get("use_live_gemini"))
+        if not demo_case and not filename:
+            demo_case = "hyd-001"
+
+    extracted = extract_quotation_document(
+        file_bytes=file_bytes,
+        filename=filename,
+        demo_case=demo_case,
+        use_live_gemini=use_live_gemini,
+    )
+    return {
+        "extracted_quotation": extracted,
+        **extracted,
+    }
+
+
+@app.post("/api/v1/audits/run")
+def run_audit_endpoint(payload: RunAuditRequest) -> dict[str, Any]:
+    """Run deterministic Python audit + evidence matching + ADK tool trace and save to store."""
+    prop = store.get_property(payload.property_id)
+    property_name = (
+        payload.property_name
+        or (prop["name"] if prop else f"Property {payload.property_id}")
+    )
+    city = payload.city or (prop["city"] if prop else "Hyderabad")
+    zone = payload.zone or (prop["zone"] if prop else "GHMC")
+
+    audit_record = run_full_audit_pipeline(
+        property_id=payload.property_id,
+        property_name=property_name,
+        city=city,
+        zone=zone,
+        inspection_findings=payload.inspection_findings,
+        quotation_data=payload.quotation,
+        media=payload.media,
+        is_synthetic_demo=bool(prop.get("is_synthetic_demo", False)) if prop else False,
+        analysis_mode=payload.analysis_mode,
+        contractor_name=payload.contractor_name,
+        owner_name=payload.owner_name,
+        use_live_gemini=False,
+    )
+    return store.save_audit(audit_record)
+
+
+@app.put("/api/v1/audits/{audit_id}/quotation")
+def update_audit_quotation(audit_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Owner edit checkpoint: re-run deterministic Python audit with edited quotation lines."""
+    quotation_payload = payload.get("quotation") if isinstance(payload.get("quotation"), dict) else payload
+    updated = store.reaudit_with_edits(audit_id=audit_id, quotation_payload=quotation_payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    return updated
+
+
+@app.post("/api/v1/audits/{audit_id}/repair-request")
+def regenerate_repair_request(
+    audit_id: str,
+    payload: RepairRequestDraftPayload,
+) -> dict[str, Any]:
+    """Regenerate a polite, evidence-grounded clarification request for WhatsApp or Email."""
+    audit = store.get_audit(audit_id)
+    if not audit:
+        raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+
+    contractor_name = (
+        payload.contractor_name
+        or (audit.get("extracted_quotation") or {}).get("contractor_name")
+        or "Contractor"
+    )
+    draft = generate_repair_request(
+        audit_payload=audit,
+        channel=payload.channel,
+        owner_name=payload.owner_name,
+        contractor_name=contractor_name,
+        custom_notes=payload.custom_notes,
+    )
+    store.update_repair_request(
+        audit_id=audit_id,
+        channel=draft["channel"],
+        draft_text=draft["draft_text"],
+        updated_at=draft["updated_at"],
+    )
+    return {
+        "channel": draft["channel"],
+        "draft_text": draft["draft_text"],
+        "updated_at": draft["updated_at"],
     }

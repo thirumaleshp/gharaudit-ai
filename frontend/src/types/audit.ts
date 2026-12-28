@@ -19,6 +19,106 @@ export type PricingStatus =
   | "needs_clarification"
   | "unverified";
 
+export type DefectSeverity =
+  | "low"
+  | "moderate"
+  | "high"
+  | "critical"
+  | "unable_to_assess";
+
+export interface SoRRecord {
+  item_code: string;
+  edition: string;
+  part: string;
+  official_description: string;
+  unit: string;
+  base_rate: string;
+  labour_component: string;
+  material_component: string;
+  includes_overheads: boolean;
+  includes_gst: boolean;
+  is_composite: boolean;
+  locality_allowance_eligible: boolean;
+  overheads_profit_eligible: boolean;
+  source_page: string;
+  source_url: string;
+  record_status: string;
+}
+
+export interface SoRListResponse {
+  edition: string;
+  source_url: string;
+  record_status: string;
+  count: number;
+  items: SoRRecord[];
+}
+
+export interface PropertySummary {
+  property_id: string;
+  name: string;
+  city: string;
+  zone: "GHMC" | "Non-GHMC" | string;
+  rooms: string[];
+  health_status?: string;
+  audit_count?: number;
+  latest_audit_id?: string | null;
+  latest_quoted_total?: string | null;
+  latest_flagged_amount?: string | null;
+  created_at?: string;
+}
+
+export interface PropertyListResponse {
+  count: number;
+  items: PropertySummary[];
+}
+
+export interface CreatePropertyPayload {
+  name: string;
+  city: string;
+  zone: "GHMC" | "Non-GHMC";
+  rooms: string[];
+}
+
+export interface TimelineEvent {
+  event_id?: string;
+  stage?: string;
+  title: string;
+  date?: string;
+  timestamp?: string;
+  summary: string;
+  status?: string;
+  audit_id?: string | null;
+  media_url?: string | null;
+}
+
+export interface AuditSummaryCard {
+  audit_id: string;
+  property_id: string;
+  property_name: string;
+  city?: string;
+  zone?: string;
+  created_at?: string;
+  analysis_mode?: string;
+  quoted_total: string;
+  verified_reference_total: string;
+  flagged_amount: string;
+  total_lines?: number;
+  flagged_lines_count?: number;
+  arithmetic_valid?: boolean;
+  status?: string;
+  is_synthetic_demo?: boolean;
+}
+
+export interface AuditListResponse {
+  count: number;
+  items: AuditSummaryCard[];
+}
+
+export interface PropertyDetail extends PropertySummary {
+  timeline: TimelineEvent[];
+  audits: AuditSummaryCard[];
+}
+
 export interface LineAuditItem {
   line_id: string;
   description: string;
@@ -45,6 +145,76 @@ export interface LineAuditItem {
   evidence_supported: boolean;
   evidence_note: string;
   explanation: string;
+  source_page?: string | null;
+  source_url?: string | null;
+  record_status?: string | null;
+}
+
+export interface InspectionFinding {
+  finding_id?: string;
+  defect_id?: string;
+  room: string;
+  surface?: string;
+  defect_type: string;
+  visible_change?: string;
+  description?: string;
+  severity: DefectSeverity | string;
+  uncertainty_note?: string | null;
+  recommended_next_inspection?: string | null;
+  recommended_repair_scope?: string | null;
+  evidence_reference?: string | null;
+  confidence?: string | null;
+  image_quality_ok?: boolean;
+}
+
+export interface EditableQuotationLine {
+  line_id: string;
+  description: string;
+  room_or_area: string;
+  quantity: string;
+  unit: string;
+  unit_rate: string;
+  quoted_line_total: string;
+  matched_sor_code: string | null;
+}
+
+export interface ExtractedQuotation {
+  quotation_id?: string;
+  contractor_name?: string | null;
+  property_address?: string | null;
+  city?: string;
+  zone?: string;
+  currency?: string;
+  quote_date?: string | null;
+  quoted_subtotal?: string;
+  quoted_grand_total?: string;
+  taxes_included_in_line_items?: boolean;
+  additional_taxes?: string;
+  other_charges?: string;
+  lines: EditableQuotationLine[];
+  raw_notes?: string | null;
+}
+
+export interface ToolTraceStep {
+  step?: number;
+  tool_name: string;
+  agent?: string;
+  model?: string;
+  status?: string;
+  duration_ms?: number | null;
+  summary: string;
+  timestamp?: string;
+}
+
+export interface RepairRequestDraft {
+  channel?: "whatsapp" | "email" | string;
+  subject?: string;
+  whatsapp_text?: string;
+  email_subject?: string;
+  email_body?: string;
+  body?: string;
+  generated_at?: string;
+  owner_notice?: string;
 }
 
 export interface DemoAuditResponse {
@@ -59,9 +229,9 @@ export interface DemoAuditResponse {
   media: {
     baseline_wall_url: string;
     current_wall_url: string;
-    blurry_fixture_url: string;
-    quotation_pdf_url: string;
-    bad_math_pdf_url: string;
+    blurry_fixture_url?: string;
+    quotation_pdf_url?: string;
+    bad_math_pdf_url?: string;
   };
   arithmetic_check: {
     is_valid: boolean;
@@ -86,4 +256,36 @@ export interface DemoAuditResponse {
     unsupported_by_evidence_count: number;
   };
   line_audits: LineAuditItem[];
+}
+
+export interface AuditDetail extends DemoAuditResponse {
+  audit_id: string;
+  created_at?: string;
+  analysis_mode?: string;
+  inspection_findings?: InspectionFinding[];
+  extracted_quotation?: ExtractedQuotation;
+  tool_trace?: ToolTraceStep[];
+  repair_request_draft?: RepairRequestDraft;
+  sor_sources?: SoRRecord[];
+}
+
+export interface CompareResponse {
+  analysis_mode?: string;
+  room?: string;
+  baseline_image_url?: string;
+  current_image_url?: string;
+  unable_to_assess?: boolean;
+  warning?: string | null;
+  summary?: string;
+  findings: InspectionFinding[];
+}
+
+export interface ExtractQuotationResponse {
+  analysis_mode?: string;
+  source_filename?: string;
+  quotation: ExtractedQuotation;
+  arithmetic_preview?: {
+    is_valid: boolean;
+    discrepancies: string[];
+  };
 }

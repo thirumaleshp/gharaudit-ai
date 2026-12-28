@@ -1,0 +1,809 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { SeverityPill } from "@/components/StatusPill";
+import {
+  compareInspectionImages,
+  extractQuotationFile,
+  getProperties,
+  runDeterministicAudit,
+} from "@/lib/api";
+import { formatINR } from "@/lib/format";
+import type {
+  CompareResponse,
+  EditableQuotationLine,
+  ExtractedQuotation,
+  PropertySummary,
+} from "@/types/audit";
+
+const STEPS = [
+  { num: 1, title: "Property & baseline" },
+  { num: 2, title: "Current evidence" },
+  { num: 3, title: "Quotation & audit" },
+];
+
+function NewAuditWizardInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialPropId = searchParams.get("propertyId") || "HYD-001";
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [properties, setProperties] = useState<PropertySummary[]>([]);
+  const [propertyId, setPropertyId] = useState(initialPropId);
+  const [room, setRoom] = useState("Bedroom");
+
+  // Step 1: Baseline evidence
+  const [baselineFile, setBaselineFile] = useState<File | null>(null);
+  const [baselinePreset, setBaselinePreset] = useState<string | null>(
+    "hyd001_baseline_wall"
+  );
+  const [baselinePreview, setBaselinePreview] = useState<string>(
+    "/api/media/demo/hyd001_baseline_wall.png"
+  );
+
+  // Step 2: Current evidence & visual compare
+  const [currentFile, setCurrentFile] = useState<File | null>(null);
+  const [currentPreset, setCurrentPreset] = useState<string | null>(null);
+  const [currentPreview, setCurrentPreview] = useState<string | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const [compareResult, setCompareResult] = useState<CompareResponse | null>(
+    null
+  );
+  const [compareError, setCompareError] = useState<string | null>(null);
+
+  // Step 3: Quotation upload & extract
+  const [quoteFile, setQuoteFile] = useState<File | null>(null);
+  const [quotePreset, setQuotePreset] = useState<string | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [extractError, setExtractError] = useState<string | null>(null);
+  const [quotation, setQuotation] = useState<ExtractedQuotation | null>(null);
+  const [arithmeticPreview, setArithmeticPreview] = useState<{
+    is_valid: boolean;
+    discrepancies: string[];
+  } | null>(null);
+
+  // Final run
+  const [runningAudit, setRunningAudit] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getProperties()
+      .then((res) => {
+        setProperties(res.items ?? []);
+        if (
+          res.items?.length &&
+          !res.items.some((p) => p.property_id === initialPropId)
+        ) {
+          setPropertyId(res.items[0].property_id);
+        }
+      })
+      .catch(() => undefined);
+  }, [initialPropId]);
+
+  const selectedProperty = properties.find((p) => p.property_id === propertyId);
+
+  const handleBaselineUpload = (file: File | null) => {
+    if (!file) return;
+    setBaselineFile(file);
+    setBaselinePreset(null);
+    setBaselinePreview(URL.createObjectURL(file));
+  };
+
+  const useSyntheticBaseline = () => {
+    setBaselineFile(null);
+    setBaselinePreset("hyd001_baseline_wall");
+    setBaselinePreview("/api/media/demo/hyd001_baseline_wall.png");
+  };
+
+  const runVisualCompare = useCallback(
+    async (opts: { file?: File | null; preset?: string | null }) => {
+      setComparing(true);
+      setCompareError(null);
+      try {
+        const fd = new FormData();
+        fd.append("property_id", propertyId);
+        fd.append("room", room);
+
+        if (baselineFile) {
+          fd.append("baseline_file", baselineFile);
+        } else if (baselinePreset) {
+          fd.append("baseline_preset", baselinePreset);
+        }
+
+        if (opts.file) {
+          fd.append("current_file", opts.file);
+        } else if (opts.preset) {
+          fd.append("current_preset", opts.preset);
+        }
+
+        const res = await compareInspectionImages(fd);
+        setCompareResult(res);
+      } catch (err) {
+        setCompareError(
+          err instanceof Error
+            ? err.message
+            : "Visual comparison failed. Please retry."
+        );
+      } finally {
+        setComparing(false);
+      }
+    },
+    [propertyId, room, baselineFile, baselinePreset]
+  );
+
+  const handleCurrentUpload = (file: File | null) => {
+    if (!file) return;
+    setCurrentFile(file);
+    setCurrentPreset(null);
+    setCurrentPreview(URL.createObjectURL(file));
+    void runVisualCompare({ file, preset: null });
+  };
+
+  const handleCurrentPreset = (preset: "hyd001_current_wall" | "hyd001_blurry_fixture") => {
+    setCurrentFile(null);
+    setCurrentPreset(preset);
+    setCurrentPreview(
+      preset === "hyd001_current_wall"
+        ? "/api/media/demo/hyd001_current_wall.png"
+        : "/api/media/demo/hyd001_blurry_fixture.png"
+    );
+    void runVisualCompare({ file: null, preset });
+  };
+
+  const runQuotationExtraction = useCallback(
+    async (opts: { file?: File | null; preset?: string | null }) => {
+      setExtracting(true);
+      setExtractError(null);
+      try {
+        const fd = new FormData();
+        fd.append("property_id", propertyId);
+        if (opts.file) {
+          fd.append("file", opts.file);
+        } else if (opts.preset) {
+          fd.append("quotation_preset", opts.preset);
+        }
+
+        const res = await extractQuotationFile(fd);
+        setQuotation(res.quotation);
+        setArithmeticPreview(res.arithmetic_preview ?? null);
+      } catch (err) {
+        setExtractError(
+          err instanceof Error
+            ? err.message
+            : "Quotation extraction failed. Please retry."
+        );
+      } finally {
+        setExtracting(false);
+      }
+    },
+    [propertyId]
+  );
+
+  const handleQuoteUpload = (file: File | null) => {
+    if (!file) return;
+    setQuoteFile(file);
+    setQuotePreset(null);
+    void runQuotationExtraction({ file, preset: null });
+  };
+
+  const handleQuotePreset = (
+    preset: "hyd001_contractor_quote_30000" | "hyd001_bad_math_quote"
+  ) => {
+    setQuoteFile(null);
+    setQuotePreset(preset);
+    void runQuotationExtraction({ file: null, preset });
+  };
+
+  const updateLine = (
+    idx: number,
+    field: keyof EditableQuotationLine,
+    value: string
+  ) => {
+    if (!quotation) return;
+    const nextLines = quotation.lines.map((line, i) => {
+      if (i !== idx) return line;
+      const updated = {
+        ...line,
+        [field]: field === "matched_sor_code" ? value || null : value,
+      };
+      if (field === "quantity" || field === "unit_rate") {
+        const q = Number(updated.quantity);
+        const r = Number(updated.unit_rate);
+        if (!Number.isNaN(q) && !Number.isNaN(r)) {
+          updated.quoted_line_total = (q * r).toFixed(2);
+        }
+      }
+      return updated;
+    });
+    const subtotal = nextLines
+      .reduce((acc, l) => acc + (Number(l.quoted_line_total) || 0), 0)
+      .toFixed(2);
+    setQuotation({
+      ...quotation,
+      lines: nextLines,
+      quoted_subtotal: subtotal,
+      quoted_grand_total: subtotal,
+    });
+  };
+
+  const handleRunAudit = async () => {
+    if (!quotation) return;
+    setRunningAudit(true);
+    setRunError(null);
+    try {
+      const result = await runDeterministicAudit({
+        property_id: propertyId,
+        room,
+        zone: selectedProperty?.zone ?? "GHMC",
+        baseline_image_url:
+          compareResult?.baseline_image_url ??
+          (baselinePreset
+            ? `/api/media/demo/${baselinePreset}.png`
+            : undefined),
+        current_image_url:
+          compareResult?.current_image_url ??
+          (currentPreset ? `/api/media/demo/${currentPreset}.png` : undefined),
+        inspection_findings: compareResult?.findings ?? [],
+        quotation,
+      });
+      router.push(`/audits/${encodeURIComponent(result.audit_id)}`);
+    } catch (err) {
+      setRunError(
+        err instanceof Error ? err.message : "Failed to run deterministic audit."
+      );
+      setRunningAudit(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-4xl mx-auto">
+      {/* Header + 3-Step Mobile Stepper */}
+      <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6">
+        <h1 className="text-xl sm:text-2xl font-semibold text-[#143A2E]">
+          Start a new audit
+        </h1>
+        <p className="mt-1 text-sm text-slate-600">
+          Upload inspection photos and a contractor quotation, or load the
+          HYD-001 synthetic test fixtures.
+        </p>
+
+        <ol className="mt-5 grid grid-cols-3 gap-2">
+          {STEPS.map((s) => {
+            const active = step === s.num;
+            const completed = step > s.num;
+            return (
+              <li key={s.num}>
+                <button
+                  type="button"
+                  onClick={() => setStep(s.num as 1 | 2 | 3)}
+                  className={`w-full rounded-xl border p-2.5 sm:p-3 text-left transition-colors min-h-[56px] ${
+                    active
+                      ? "border-[#143A2E] bg-[#143A2E] text-white"
+                      : completed
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                      : "border-[#E2E5DF] bg-[#F7F7F4] text-slate-700"
+                  }`}
+                >
+                  <div className="text-xs opacity-80 tabular-nums">
+                    Step {s.num}
+                  </div>
+                  <div className="text-xs sm:text-sm font-semibold truncate mt-0.5">
+                    {s.title}
+                  </div>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      {/* STEP 1: Property & Baseline Evidence */}
+      {step === 1 && (
+        <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6 space-y-5">
+          <div>
+            <h2 className="text-base font-semibold text-[#143A2E]">
+              Property and baseline photo
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Choose the property, inspected room, and reference baseline photo.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="wizard-property"
+                className="block text-xs font-medium text-slate-600 mb-1.5"
+              >
+                Property
+              </label>
+              <select
+                id="wizard-property"
+                value={propertyId}
+                onChange={(e) => setPropertyId(e.target.value)}
+                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+              >
+                {properties.length === 0 ? (
+                  <option value="HYD-001">
+                    HYD-001 — Banjara Hills 2BHK (GHMC)
+                  </option>
+                ) : (
+                  properties.map((p) => (
+                    <option key={p.property_id} value={p.property_id}>
+                      {p.property_id} — {p.name} ({p.zone})
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="wizard-room"
+                className="block text-xs font-medium text-slate-600 mb-1.5"
+              >
+                Room or area
+              </label>
+              <input
+                id="wizard-room"
+                type="text"
+                value={room}
+                onChange={(e) => setRoom(e.target.value)}
+                placeholder="Bedroom"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/70 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold text-[#18231F]">
+                  Baseline photo
+                </p>
+                <p className="text-xs text-slate-600">
+                  Upload a JPG or PNG, or load the HYD-001 clean wall baseline.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={useSyntheticBaseline}
+                className="inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-white px-3.5 py-2 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[44px]"
+              >
+                Use HYD-001 baseline
+              </button>
+            </div>
+
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) =>
+                handleBaselineUpload(e.target.files?.[0] ?? null)
+              }
+              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#143A2E] file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0F2D24]"
+            />
+
+            {baselinePreview && (
+              <div className="overflow-hidden rounded-xl border border-[#E2E5DF] bg-white">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={baselinePreview}
+                  alt="Baseline wall preview"
+                  className="w-full max-h-60 object-cover"
+                />
+                <div className="px-3 py-2 text-xs text-slate-600 flex items-center justify-between">
+                  <span>
+                    {baselineFile
+                      ? baselineFile.name
+                      : "HYD-001 synthetic baseline wall"}
+                  </span>
+                  <span className="text-emerald-700 font-medium">Ready</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0F2D24] min-h-[44px]"
+            >
+              Continue to evidence
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STEP 2: Current Evidence & Visual Compare */}
+      {step === 2 && (
+        <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6 space-y-5">
+          <div>
+            <h2 className="text-base font-semibold text-[#143A2E]">
+              Current photo and visual comparison
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Upload a current inspection photo or load a synthetic fixture.
+              Blurry photos are flagged instead of guessed.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => handleCurrentPreset("hyd001_current_wall")}
+              disabled={comparing}
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border transition-colors min-h-[44px] ${
+                currentPreset === "hyd001_current_wall"
+                  ? "bg-[#143A2E] text-white border-[#143A2E]"
+                  : "bg-[#F7F7F4] text-[#143A2E] border-[#E2E5DF] hover:bg-emerald-50"
+              }`}
+            >
+              Use damp wall photo
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCurrentPreset("hyd001_blurry_fixture")}
+              disabled={comparing}
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border transition-colors min-h-[44px] ${
+                currentPreset === "hyd001_blurry_fixture"
+                  ? "bg-amber-700 text-white border-amber-700"
+                  : "bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100"
+              }`}
+            >
+              Load blurry photo test
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/70 p-4 space-y-3">
+            <label className="block text-xs font-medium text-slate-700">
+              Or upload your own current photo
+            </label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => handleCurrentUpload(e.target.files?.[0] ?? null)}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#143A2E] file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0F2D24]"
+            />
+            {currentPreview && (
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <div className="rounded-xl overflow-hidden border border-[#E2E5DF] bg-white">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={baselinePreview}
+                    alt="Baseline"
+                    className="w-full h-36 object-cover"
+                  />
+                  <div className="px-2.5 py-1.5 text-xs text-slate-600">
+                    Baseline
+                  </div>
+                </div>
+                <div className="rounded-xl overflow-hidden border border-[#E2E5DF] bg-white">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={currentPreview}
+                    alt="Current"
+                    className="w-full h-36 object-cover"
+                  />
+                  <div className="px-2.5 py-1.5 text-xs text-slate-600 truncate">
+                    Current ({currentFile?.name ?? currentPreset})
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {comparing && (
+            <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] p-4 text-sm text-[#143A2E] font-medium">
+              Comparing baseline and current inspection images...
+            </div>
+          )}
+
+          {compareError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+            >
+              {compareError}
+            </div>
+          )}
+
+          {compareResult && (
+            <div className="space-y-3">
+              {compareResult.unable_to_assess && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+                  <p className="text-xs font-semibold">
+                    Unable to assess — image quality warning
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed">
+                    {compareResult.warning ||
+                      "The submitted photo is too blurry for reliable defect verification. Retake a sharp, well-lit photo before approving repairs."}
+                  </p>
+                </div>
+              )}
+
+              {compareResult.findings.map((f, idx) => (
+                <div
+                  key={f.finding_id ?? f.defect_id ?? idx}
+                  className="rounded-xl border border-[#E2E5DF] bg-white p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium text-[#143A2E]">
+                        {f.room}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-sm font-semibold text-[#18231F] capitalize">
+                        {f.defect_type.replaceAll("_", " ")}
+                      </span>
+                    </div>
+                    <SeverityPill severity={String(f.severity)} />
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    {f.visible_change || f.description}
+                  </p>
+                  {f.uncertainty_note && (
+                    <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      <strong>Uncertainty:</strong> {f.uncertainty_note}
+                    </p>
+                  )}
+                  {(f.recommended_next_inspection ||
+                    f.recommended_repair_scope) && (
+                    <p className="text-xs text-slate-600">
+                      <strong>Next step:</strong>{" "}
+                      {f.recommended_next_inspection ||
+                        f.recommended_repair_scope}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="rounded-xl border border-[#E2E5DF] bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-[#F7F7F4] min-h-[44px]"
+            >
+              Back to baseline
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep(3)}
+              className="rounded-xl bg-[#143A2E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0F2D24] min-h-[44px]"
+            >
+              Continue to quotation
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STEP 3: Quotation Upload, Preview/Edit & Run Audit */}
+      {step === 3 && (
+        <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6 space-y-5">
+          <div>
+            <h2 className="text-base font-semibold text-[#143A2E]">
+              Contractor quotation and audit
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Upload a PDF or photo quote, or load a synthetic fixture, review
+              the extracted lines, and run the Python Decimal audit.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                handleQuotePreset("hyd001_contractor_quote_30000")
+              }
+              disabled={extracting}
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border transition-colors min-h-[44px] ${
+                quotePreset === "hyd001_contractor_quote_30000"
+                  ? "bg-[#143A2E] text-white border-[#143A2E]"
+                  : "bg-[#F7F7F4] text-[#143A2E] border-[#E2E5DF] hover:bg-emerald-50"
+              }`}
+            >
+              Use ₹30,000 quote
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuotePreset("hyd001_bad_math_quote")}
+              disabled={extracting}
+              className={`rounded-xl px-3.5 py-2.5 text-xs font-semibold border transition-colors min-h-[44px] ${
+                quotePreset === "hyd001_bad_math_quote"
+                  ? "bg-rose-700 text-white border-rose-700"
+                  : "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100"
+              }`}
+            >
+              Load bad-math quote
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/70 p-4 space-y-2">
+            <label className="block text-xs font-medium text-slate-700">
+              Or upload a contractor quotation (PDF, PNG, or JPG)
+            </label>
+            <input
+              type="file"
+              accept=".pdf,image/*"
+              onChange={(e) => handleQuoteUpload(e.target.files?.[0] ?? null)}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-[#143A2E] file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-[#0F2D24]"
+            />
+            {quoteFile && (
+              <p className="text-xs text-slate-600">
+                Selected file: <strong>{quoteFile.name}</strong>
+              </p>
+            )}
+          </div>
+
+          {extracting && (
+            <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] p-4 text-sm text-[#143A2E] font-medium">
+              Extracting contractor line items...
+            </div>
+          )}
+
+          {extractError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+            >
+              {extractError}
+            </div>
+          )}
+
+          {arithmeticPreview && !arithmeticPreview.is_valid && (
+            <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 text-rose-900 space-y-1">
+              <p className="text-xs font-semibold">
+                Arithmetic discrepancy detected
+              </p>
+              <ul className="list-disc pl-5 text-xs space-y-0.5">
+                {arithmeticPreview.discrepancies.map((d, i) => (
+                  <li key={i}>{d}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {quotation && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#18231F] tabular-nums">
+                    Extracted quotation lines ({quotation.lines.length})
+                  </h3>
+                  <p className="text-xs text-slate-600 tabular-nums">
+                    {quotation.contractor_name || "Contractor estimate"} · Grand
+                    total:{" "}
+                    <strong className="text-[#143A2E]">
+                      {formatINR(quotation.quoted_grand_total)}
+                    </strong>
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {quotation.lines.map((line, idx) => (
+                  <div
+                    key={`${line.line_id}-${idx}`}
+                    className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/50 p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-[#143A2E]">
+                        {line.line_id}
+                      </span>
+                      <input
+                        type="text"
+                        value={line.description}
+                        onChange={(e) =>
+                          updateLine(idx, "description", e.target.value)
+                        }
+                        aria-label={`Line ${line.line_id} description`}
+                        className="flex-1 rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-medium min-h-[40px]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <label className="text-xs text-slate-600">Qty</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={line.quantity}
+                          onChange={(e) =>
+                            updateLine(idx, "quantity", e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs tabular-nums min-h-[40px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-600">Unit</label>
+                        <input
+                          type="text"
+                          value={line.unit}
+                          onChange={(e) =>
+                            updateLine(idx, "unit", e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs min-h-[40px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-600">
+                          Unit rate (₹)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={line.unit_rate}
+                          onChange={(e) =>
+                            updateLine(idx, "unit_rate", e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs tabular-nums min-h-[40px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-600">
+                          Line total (₹)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={line.quoted_line_total}
+                          onChange={(e) =>
+                            updateLine(idx, "quoted_line_total", e.target.value)
+                          }
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums min-h-[40px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {runError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+            >
+              {runError}
+            </div>
+          )}
+
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="rounded-xl border border-[#E2E5DF] bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-[#F7F7F4] min-h-[44px]"
+            >
+              Back to evidence
+            </button>
+            <button
+              type="button"
+              disabled={!quotation || runningAudit}
+              onClick={() => void handleRunAudit()}
+              className="rounded-xl bg-[#143A2E] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[44px]"
+            >
+              {runningAudit ? "Running audit..." : "Run audit"}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export default function NewAuditWizardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="h-64 rounded-2xl bg-white border border-[#E2E5DF] animate-pulse" />
+      }
+    >
+      <NewAuditWizardInner />
+    </Suspense>
+  );
+}

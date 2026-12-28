@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="108" fill="#143A2E"/>
+  <rect x="26" y="26" width="460" height="460" rx="84" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="5"/>
+  <!-- House roof -->
+  <path d="M106 240L256 116L406 240" stroke="#FFFFFF" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- House walls -->
+  <path d="M150 224V380C150 388.837 157.163 396 166 396H346C354.837 396 362 388.837 362 380V224" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Shield + Checkmark inside house -->
+  <path d="M256 218L320 242V298C320 334 292.8 363 256 373C219.2 363 192 334 192 298V242L256 218Z" fill="#FFFFFF" fill-opacity="0.14" stroke="#A7F3D0" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M226 296L248 318L288 272" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
