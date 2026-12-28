@@ -7,6 +7,7 @@ sed "s/__PORT__/${LISTEN_PORT}/g" /etc/nginx/conf.d/default.conf.template > /etc
 
 (
   cd /app/backend
+  export PYTHONPATH=/app/backend
   exec uvicorn app.main:app --host 127.0.0.1 --port 8000
 ) &
 BACKEND_PID=$!
@@ -18,6 +19,34 @@ BACKEND_PID=$!
   exec node server.js
 ) &
 FRONTEND_PID=$!
+
+# Wait for both FastAPI (:8000) and Next.js (:3000) before opening Nginx (:8080)
+# so Cloud Run keeps full startup CPU until both upstreams are ready.
+python3 - <<'PY'
+import sys, time, urllib.request
+
+targets = ["http://127.0.0.1:8000/api/health", "http://127.0.0.1:3000/"]
+deadline = time.time() + 90
+ready = set()
+while time.time() < deadline and len(ready) < len(targets):
+    for url in targets:
+        if url in ready:
+            continue
+        try:
+            with urllib.request.urlopen(url, timeout=2) as resp:
+                if resp.status < 500:
+                    ready.add(url)
+                    print(f"[start.sh] Ready: {url} ({resp.status})", flush=True)
+        except Exception:
+            pass
+    if len(ready) < len(targets):
+        time.sleep(0.5)
+
+if len(ready) < len(targets):
+    missing = [u for u in targets if u not in ready]
+    print(f"[start.sh] ERROR: Timed out waiting for upstreams: {missing}", file=sys.stderr, flush=True)
+    sys.exit(1)
+PY
 
 nginx -g "daemon off;" &
 NGINX_PID=$!

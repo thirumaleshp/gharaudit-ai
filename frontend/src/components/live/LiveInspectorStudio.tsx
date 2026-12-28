@@ -40,11 +40,8 @@ function buildLiveWsUrl(propertyId: string): string {
     return `${envBase.replace(/\/+$/, "")}/api/v1/live/inspect/${encoded}`;
   }
   const { protocol, hostname, port, host } = window.location;
-  if (
-    (hostname === "localhost" || hostname === "127.0.0.1") &&
-    port === "3000"
-  ) {
-    return `ws://127.0.0.1:8000/api/v1/live/inspect/${encoded}`;
+  if (port === "3000" && protocol === "http:") {
+    return `ws://${hostname}:8000/api/v1/live/inspect/${encoded}`;
   }
   const wsProto = protocol === "https:" ? "wss:" : "ws:";
   return `${wsProto}//${host}/api/v1/live/inspect/${encoded}`;
