@@ -39,3 +39,6 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Ephemeral live inspection uploads
+backend/app/data/uploads/
