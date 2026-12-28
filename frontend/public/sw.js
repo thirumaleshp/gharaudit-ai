@@ -1,4 +1,4 @@
-const CACHE_NAME = "gharaudit-shell-v1";
+const CACHE_NAME = "gharaudit-shell-v2";
 const APP_SHELL_ASSETS = [
   "/",
   "/manifest.json",
@@ -31,14 +31,16 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
+
+  // Never intercept or cache mutating requests (POST, PUT, PATCH, DELETE).
   if (request.method !== "GET") {
     return;
   }
 
   const url = new URL(request.url);
 
-  // Never cache /api/ responses so deterministic audit numbers are always live.
-  if (url.pathname.startsWith("/api/")) {
+  // Never cache /api or /api/* responses (network-only) so edits and audits are never stale.
+  if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
     return;
   }
 

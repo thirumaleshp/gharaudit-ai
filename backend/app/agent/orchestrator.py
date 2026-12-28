@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from google.adk.agents import LlmAgent
+from google.genai import types
 
 from app.agent.tools import (
     ADK_TOOLS,
@@ -20,7 +21,7 @@ from app.agent.tools import (
     generate_repair_request,
     lookup_telangana_sor,
 )
-from app.config import get_settings
+from app.config import get_settings, get_thinking_config
 
 settings = get_settings()
 
@@ -47,6 +48,9 @@ gharaudit_orchestrator = LlmAgent(
         "Telangana SoR 2026-27 lookup, deterministic Decimal pricing audit, and polite clarification drafting."
     ),
     instruction=ORCHESTRATOR_SYSTEM_INSTRUCTION,
+    generate_content_config=types.GenerateContentConfig(
+        thinking_config=get_thinking_config("orchestrator"),
+    ),
     tools=ADK_TOOLS,
 )
 
@@ -247,6 +251,7 @@ def run_full_audit_pipeline(
         "audit_id": final_audit_id,
         "created_at": created_at,
         "analysis_mode": effective_mode,
+        "execution_mode": "live_gemini" if effective_mode == "live_gemini" else "synthetic_fallback",
         "property_id": property_id,
         "property_name": property_name,
         "city": city,

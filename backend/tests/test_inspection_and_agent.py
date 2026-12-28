@@ -265,3 +265,41 @@ def test_properties_and_new_audit_e2e_flow() -> None:
     assert "Asian Paints Apex Ultima" in draft["draft_text"]
     assert "fraud" not in draft["draft_text"].lower()
     assert draft["updated_at"]
+
+
+def test_execution_mode_honest_fallback_labeling() -> None:
+    """Fallback / demo endpoints explicitly return execution_mode='synthetic_fallback'."""
+    demo_resp = client.get("/api/v1/demo/hyd-001")
+    assert demo_resp.status_code == 200
+    assert demo_resp.json()["execution_mode"] == "synthetic_fallback"
+
+    audit_resp = client.get("/api/v1/audits/hyd-001")
+    assert audit_resp.status_code == 200
+    assert audit_resp.json()["execution_mode"] == "synthetic_fallback"
+
+    cmp_resp = client.post(
+        "/api/v1/audits/compare",
+        json={"property_id": "HYD-001", "room": "Master Bedroom", "use_live_gemini": False},
+    )
+    assert cmp_resp.status_code == 200
+    assert cmp_resp.json()["execution_mode"] == "synthetic_fallback"
+
+
+def test_upload_size_limit_rejects_over_25mb() -> None:
+    """Uploads exceeding 25 MB are rejected with HTTP 413 to stay under Cloud Run's 32 MiB limit."""
+    oversized_len = str(26 * 1024 * 1024)
+    resp_compare = client.post(
+        "/api/v1/audits/compare",
+        headers={"Content-Length": oversized_len},
+        json={},
+    )
+    assert resp_compare.status_code == 413
+    assert "25 MB" in resp_compare.json()["detail"]
+
+    resp_extract = client.post(
+        "/api/v1/audits/extract-quotation",
+        headers={"Content-Length": oversized_len},
+        json={},
+    )
+    assert resp_extract.status_code == 413
+    assert "25 MB" in resp_extract.json()["detail"]

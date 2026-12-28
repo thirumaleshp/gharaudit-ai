@@ -223,6 +223,7 @@ export interface DemoAuditResponse {
   city: string;
   zone: string;
   currency: string;
+  execution_mode?: "live_gemini" | "synthetic_fallback" | string;
   is_synthetic_demo: boolean;
   sor_record_status: string;
   disclaimer: string;

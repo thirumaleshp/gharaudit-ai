@@ -133,6 +133,7 @@ def _build_low_quality_assessment(
     }
     return {
         "analysis_mode": analysis_mode,
+        "execution_mode": "live_gemini" if analysis_mode == "live_gemini" else "synthetic_fallback",
         "is_synthetic": is_synthetic,
         "evidence_quality": "low",
         "room": room_name,
@@ -239,6 +240,7 @@ def _build_synthetic_hyd001_findings(
 
     result: dict[str, Any] = {
         "analysis_mode": "synthetic_replay",
+        "execution_mode": "synthetic_fallback",
         "is_synthetic": True,
         "evidence_quality": "high",
         "room": room_name,
@@ -365,6 +367,7 @@ def analyze_inspection_pair(
 
             return {
                 "analysis_mode": "live_gemini",
+                "execution_mode": "live_gemini",
                 "is_synthetic": False,
                 "evidence_quality": evidence_quality,
                 "room": room_name,
@@ -405,6 +408,7 @@ def _build_synthetic_hyd001_quotation() -> dict[str, Any]:
         "quoted_subtotal": "30000.00",
         "quoted_grand_total": "30000.00",
         "analysis_mode": "synthetic_replay",
+        "execution_mode": "synthetic_fallback",
         "is_synthetic": True,
         "lines": [
             {
@@ -491,6 +495,7 @@ def _build_synthetic_bad_math_quotation() -> dict[str, Any]:
         "quoted_subtotal": "7500.00",
         "quoted_grand_total": "8900.00",
         "analysis_mode": "synthetic_replay",
+        "execution_mode": "synthetic_fallback",
         "is_synthetic": True,
         "lines": [
             {
@@ -546,13 +551,23 @@ def extract_quotation_document(
             from google import genai
             from google.genai import types
 
+            from app.pricing.rate_card import list_records
+
             cfg = get_settings()
             client = genai.Client(api_key=cfg.GEMINI_API_KEY)
+            sor_catalog = "\n".join(
+                f"- {r.item_code} ({r.unit}): {r.official_description}"
+                for r in list_records()
+            )
             prompt = (
                 "Extract the contractor repair quotation verbatim into JSON. "
                 "Do NOT fix arithmetic errors — preserve exact stated quantities, unit_rates, "
                 "quoted_line_total, quoted_subtotal, additional_taxes, other_charges, and quoted_grand_total "
                 "so Python can verify the math deterministically.\n"
+                "For each line item, propose a candidate `suggested_sor_code` ONLY from the Telangana SoR "
+                "2026-27 catalog below when the scope clearly matches; set `suggested_sor_code` to null for "
+                "bundled, lump-sum (L.S.), or unmatchable items. Never invent an item code.\n"
+                f"Available Telangana SoR 2026-27 codes:\n{sor_catalog}\n\n"
                 "Return JSON with keys: quotation_id, contractor_name, property_address, city, zone ('ghmc'|'non_ghmc'), "
                 "currency ('INR'), quote_date, taxes_included_in_line_items (bool), additional_taxes, other_charges, "
                 "quoted_subtotal, quoted_grand_total, and lines (list of objects with keys: line_id, description, room, "
@@ -571,6 +586,7 @@ def extract_quotation_document(
             )
             parsed = json.loads(response.text or "{}")
             parsed["analysis_mode"] = "live_gemini"
+            parsed["execution_mode"] = "live_gemini"
             parsed["is_synthetic"] = False
             return parsed
         except Exception as exc:

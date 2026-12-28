@@ -108,9 +108,24 @@ export default function AuditWorkspacePage() {
                   {audit.property_name}
                 </h1>
               </div>
-              <p className="text-xs text-slate-600 shrink-0">
-                {audit.city} · {audit.zone}
-              </p>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span
+                  className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium border ${
+                    audit.execution_mode === "live_gemini" ||
+                    audit.analysis_mode === "live_gemini"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                      : "border-amber-200 bg-amber-50 text-amber-900"
+                  }`}
+                >
+                  {audit.execution_mode === "live_gemini" ||
+                  audit.analysis_mode === "live_gemini"
+                    ? "Live Gemini 4"
+                    : "Synthetic fallback"}
+                </span>
+                <p className="text-xs text-slate-600">
+                  {audit.city} · {audit.zone}
+                </p>
+              </div>
             </div>
 
             {(audit.is_synthetic_demo || audit.disclaimer) && (

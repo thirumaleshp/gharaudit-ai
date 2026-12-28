@@ -24,6 +24,11 @@ from app.services.store import store
 APP_VERSION = "0.1.0"
 TWO_DP = Decimal("0.01")
 FOUR_DP = Decimal("0.0001")
+# Keep uploads <= 25 MB so requests stay safely under Cloud Run's 32 MiB HTTP/1.1 limit.
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+UPLOAD_LIMIT_ERROR = (
+    "Upload exceeds the 25 MB limit. Please compress or resize your photo or PDF and try again."
+)
 
 settings = get_settings()
 settings.DEMO_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
@@ -102,6 +107,33 @@ def _parse_bool(val: Any) -> bool:
     if isinstance(val, bool):
         return val
     return str(val or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _enforce_content_length_limit(request: Request) -> None:
+    raw_len = request.headers.get("content-length")
+    if raw_len and raw_len.isdigit() and int(raw_len) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=UPLOAD_LIMIT_ERROR,
+        )
+
+
+async def _read_upload_limited(upload: Any, remaining_bytes: int) -> bytes:
+    """Read an uploaded file in chunks and reject immediately if it exceeds remaining_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > remaining_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=UPLOAD_LIMIT_ERROR,
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _build_hyd001_quotation() -> Quotation:
@@ -310,6 +342,7 @@ def get_hyd001_demo_audit() -> dict[str, Any]:
         "city": "Hyderabad",
         "zone": "GHMC",
         "currency": "INR",
+        "execution_mode": "synthetic_fallback",
         "is_synthetic_demo": True,
         "sor_record_status": "synthetic_mvp_benchmark",
         "disclaimer": (
@@ -402,6 +435,7 @@ def get_audit_detail(audit_id: str) -> dict[str, Any]:
 @app.post("/api/v1/audits/compare")
 async def compare_inspection_photos(request: Request) -> dict[str, Any]:
     """Compare baseline and current inspection photos (multipart upload OR JSON demo trigger)."""
+    _enforce_content_length_limit(request)
     content_type = request.headers.get("content-type", "").lower()
     baseline_bytes: bytes | None = None
     current_bytes: bytes | None = None
@@ -419,12 +453,14 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
         if form.get("use_live_gemini") is not None:
             use_live_gemini = _parse_bool(form.get("use_live_gemini"))
 
+        remaining = MAX_UPLOAD_BYTES
         baseline_upload = form.get("baseline_file")
         current_upload = form.get("current_file")
         if baseline_upload is not None and hasattr(baseline_upload, "read"):
-            baseline_bytes = await baseline_upload.read()
+            baseline_bytes = await _read_upload_limited(baseline_upload, remaining)
+            remaining -= len(baseline_bytes)
         if current_upload is not None and hasattr(current_upload, "read"):
-            current_bytes = await current_upload.read()
+            current_bytes = await _read_upload_limited(current_upload, remaining)
             filename_hint = getattr(current_upload, "filename", "") or ""
     else:
         try:
@@ -466,6 +502,10 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
         "property_id": property_id,
         "room": room,
         "analysis_mode": result["analysis_mode"],
+        "execution_mode": result.get(
+            "execution_mode",
+            "live_gemini" if result["analysis_mode"] == "live_gemini" else "synthetic_fallback",
+        ),
         "is_synthetic": result["is_synthetic"],
         "evidence_quality": result["evidence_quality"],
         "sharpness_score": result.get("sharpness_score"),
@@ -480,6 +520,7 @@ async def compare_inspection_photos(request: Request) -> dict[str, Any]:
 @app.post("/api/v1/audits/extract-quotation")
 async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
     """Extract editable structured quotation lines (multipart upload OR JSON demo trigger)."""
+    _enforce_content_length_limit(request)
     content_type = request.headers.get("content-type", "").lower()
     file_bytes: bytes | None = None
     filename = ""
@@ -493,7 +534,7 @@ async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
             use_live_gemini = _parse_bool(form.get("use_live_gemini"))
         upload = form.get("quotation_file")
         if upload is not None and hasattr(upload, "read"):
-            file_bytes = await upload.read()
+            file_bytes = await _read_upload_limited(upload, MAX_UPLOAD_BYTES)
             filename = getattr(upload, "filename", "") or ""
     else:
         try:
