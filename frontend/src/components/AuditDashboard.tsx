@@ -175,6 +175,11 @@ export default function AuditDashboard() {
     void fetchDashboardData();
   }, [fetchDashboardData]);
 
+  const reportAuditId =
+    (audit as (DemoAuditResponse & { audit_id?: string }) | null)?.audit_id ??
+    audit?.property_id?.toLowerCase() ??
+    "hyd-001";
+
   return (
     <div className="min-h-screen bg-[#F7F7F4] text-[#18231F]">
       {/* Primary Forest Green Header */}
@@ -203,12 +208,36 @@ export default function AuditDashboard() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start">
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              {audit && (
+                <a
+                  href={`/api/v1/audits/${encodeURIComponent(reportAuditId)}/report.pdf`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#F7F7F4] px-4 py-2.5 text-xs font-semibold text-[#143A2E] border border-[#E2E5DF] hover:bg-white transition-colors min-h-[44px]"
+                >
+                  <svg
+                    className="h-4 w-4 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3v12" />
+                    <path d="M7 10l5 5 5-5" />
+                    <path d="M5 21h14" />
+                  </svg>
+                  <span>Download PDF Report</span>
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => void fetchDashboardData()}
                 disabled={loading}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white border border-white/20 hover:bg-white/20 disabled:opacity-50 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-medium text-white border border-white/20 hover:bg-white/20 disabled:opacity-50 transition-colors min-h-[44px]"
               >
                 <span>{loading ? "Refreshing..." : "Refresh Audit"}</span>
               </button>

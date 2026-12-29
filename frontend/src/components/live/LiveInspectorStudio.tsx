@@ -11,11 +11,13 @@ import {
 import { LiveAudioEngine } from "@/components/live/audioEngine";
 import { SeverityPill } from "@/components/StatusPill";
 import { createProperty, getProperties } from "@/lib/api";
+import { getStoredOwner } from "@/lib/auth";
 import { formatINRCompact } from "@/lib/format";
 import type {
   LiveCaptionEntry,
   LiveEvidenceItem,
   LiveExecutionMode,
+  LiveLanguage,
   LiveServerMessage,
   LiveSoRBenchmark,
   PropertySummary,
@@ -28,23 +30,64 @@ const ROOM_OPTIONS = [
   "Kitchen",
 ] as const;
 
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: LiveLanguage; label: string }> = [
+  { value: "en", label: "English" },
+  { value: "te", label: "తెలుగు" },
+  { value: "hi", label: "हिन्दी" },
+  { value: "hinglish", label: "Hinglish" },
+];
+
 const DEMO_FEED_URL = "/api/media/demo/hyd001_current_wall.png";
 
 type FeedMode = "camera" | "demo";
-type SessionPhase = "gate" | "connecting" | "active";
+type SessionPhase = "gate" | "connecting" | "active" | "completed";
 
-function buildLiveWsUrl(propertyId: string): string {
+export interface CaretakerModeConfig {
+  token: string;
+  propertyId: string;
+  propertyName: string;
+  city: string;
+  zone: string;
+  rooms: string[];
+  note?: string | null;
+}
+
+export interface LiveInspectorStudioProps {
+  caretakerMode?: CaretakerModeConfig;
+}
+
+function buildLiveWsUrl(
+  propertyId: string,
+  options: {
+    language: LiveLanguage;
+    caretakerToken?: string;
+    caretakerName?: string;
+    ownerId?: string;
+  }
+): string {
   const encoded = encodeURIComponent(propertyId);
+  const params = new URLSearchParams();
+  params.set("lang", options.language);
+  if (options.caretakerToken) {
+    params.set("token", options.caretakerToken);
+    if (options.caretakerName?.trim()) {
+      params.set("caretaker_name", options.caretakerName.trim());
+    }
+  } else if (options.ownerId) {
+    params.set("owner_id", options.ownerId);
+  }
+  const query = `?${params.toString()}`;
+
   const envBase = process.env.NEXT_PUBLIC_WS_BASE_URL?.trim();
   if (envBase) {
-    return `${envBase.replace(/\/+$/, "")}/api/v1/live/inspect/${encoded}`;
+    return `${envBase.replace(/\/+$/, "")}/api/v1/live/inspect/${encoded}${query}`;
   }
   const { protocol, hostname, port, host } = window.location;
   if (port === "3000" && protocol === "http:") {
-    return `ws://${hostname}:8000/api/v1/live/inspect/${encoded}`;
+    return `ws://${hostname}:8000/api/v1/live/inspect/${encoded}${query}`;
   }
   const wsProto = protocol === "https:" ? "wss:" : "ws:";
-  return `${wsProto}//${host}/api/v1/live/inspect/${encoded}`;
+  return `${wsProto}//${host}/api/v1/live/inspect/${encoded}${query}`;
 }
 
 function asString(value: unknown, fallback = ""): string {
@@ -58,14 +101,22 @@ function asBoolean(value: unknown, fallback = true): boolean {
   return fallback;
 }
 
-export default function LiveInspectorStudio() {
+export default function LiveInspectorStudio({
+  caretakerMode,
+}: LiveInspectorStudioProps = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const initialPropId = searchParams.get("propertyId") || "HYD-001";
+  const initialPropId =
+    caretakerMode?.propertyId || searchParams.get("propertyId") || "HYD-001";
 
   const [properties, setProperties] = useState<PropertySummary[]>([]);
   const [propertyId, setPropertyId] = useState(initialPropId);
-  const [room, setRoom] = useState<string>(ROOM_OPTIONS[0]);
+  const [room, setRoom] = useState<string>(
+    caretakerMode?.rooms?.[0] || ROOM_OPTIONS[0]
+  );
+  const [language, setLanguage] = useState<LiveLanguage>("en");
+  const [caretakerName, setCaretakerName] = useState("");
+  const [completedFrameCount, setCompletedFrameCount] = useState<number>(0);
   const [customRooms, setCustomRooms] = useState<string[]>([]);
   const [newRoomInput, setNewRoomInput] = useState("");
   const [showAddRoom, setShowAddRoom] = useState(false);
@@ -114,12 +165,24 @@ export default function LiveInspectorStudio() {
   const lastFrameDataUrlRef = useRef<string | null>(null);
   const captionsEndRef = useRef<HTMLDivElement | null>(null);
   const feedModeRef = useRef<FeedMode>("camera");
+  const evidenceCountRef = useRef<number>(0);
 
   useEffect(() => {
     feedModeRef.current = feedMode;
   }, [feedMode]);
 
   useEffect(() => {
+    evidenceCountRef.current = evidenceItems.length;
+  }, [evidenceItems.length]);
+
+  useEffect(() => {
+    if (caretakerMode) {
+      setPropertyId(caretakerMode.propertyId);
+      if (caretakerMode.rooms?.length) {
+        setRoom(caretakerMode.rooms[0]);
+      }
+      return;
+    }
     getProperties()
       .then((res) => {
         setProperties(res.items ?? []);
@@ -131,7 +194,7 @@ export default function LiveInspectorStudio() {
         }
       })
       .catch(() => undefined);
-  }, [initialPropId]);
+  }, [caretakerMode, initialPropId]);
 
   useEffect(() => {
     captionsEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -415,13 +478,26 @@ export default function LiveInspectorStudio() {
             const summary = asString(p.summary ?? p.message ?? p.baseline_note);
             if (summary) setBaselineHint(summary);
           } else if (msg.tool === "finalize_live_inspection") {
-            const auditId = asString(p.audit_id);
-            if (auditId) {
+            if (caretakerMode) {
+              const reportedFrames =
+                typeof p.frames_captured === "number"
+                  ? p.frames_captured
+                  : typeof p.evidence_count === "number"
+                  ? p.evidence_count
+                  : evidenceCountRef.current;
+              setCompletedFrameCount(reportedFrames);
               void cleanupSession().then(() => {
-                router.push(`/audits/${encodeURIComponent(auditId)}`);
+                setPhase("completed");
               });
             } else {
-              setFinalizing(false);
+              const auditId = asString(p.audit_id);
+              if (auditId) {
+                void cleanupSession().then(() => {
+                  router.push(`/audits/${encodeURIComponent(auditId)}`);
+                });
+              } else {
+                setFinalizing(false);
+              }
             }
           }
           break;
@@ -434,7 +510,7 @@ export default function LiveInspectorStudio() {
         }
       }
     },
-    [cleanupSession, room, router]
+    [caretakerMode, cleanupSession, room, router]
   );
 
   const startSession = async (mode: FeedMode) => {
@@ -461,7 +537,13 @@ export default function LiveInspectorStudio() {
       }
 
       // Open WebSocket to backend live gateway
-      const wsUrl = buildLiveWsUrl(propertyId);
+      const ownerId = caretakerMode ? undefined : getStoredOwner().owner_id;
+      const wsUrl = buildLiveWsUrl(propertyId, {
+        language,
+        caretakerToken: caretakerMode?.token,
+        caretakerName: caretakerMode ? caretakerName : undefined,
+        ownerId,
+      });
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
@@ -634,9 +716,14 @@ export default function LiveInspectorStudio() {
   };
 
   const selectedProperty = properties.find((p) => p.property_id === propertyId);
+  const activePropertyName =
+    caretakerMode?.propertyName ?? selectedProperty?.name ?? "Banjara Hills 2BHK";
+  const activeLanguageLabel =
+    LANGUAGE_OPTIONS.find((l) => l.value === language)?.label ?? "English";
 
   const availableRooms = Array.from(
     new Set([
+      ...(caretakerMode?.rooms ?? []),
       ...(selectedProperty?.rooms ?? []),
       ...ROOM_OPTIONS,
       ...customRooms,
@@ -707,66 +794,198 @@ export default function LiveInspectorStudio() {
       ? "bg-amber-400 animate-pulse"
       : "bg-emerald-400";
 
+  // Caretaker completion screen (keeps owner quotes private)
+  if (phase === "completed" && caretakerMode) {
+    return (
+      <div className="mx-auto max-w-xl">
+        <section className="rounded-2xl border border-[#E2E5DF] bg-white p-6 sm:p-8 text-center space-y-5 shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-[#143A2E]">
+            <svg
+              className="h-7 w-7"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 6L9 17l-5-5" />
+            </svg>
+          </div>
+
+          <div className="space-y-2">
+            <h2 className="text-xl sm:text-2xl font-semibold text-[#143A2E]">
+              Walkthrough Sent to Property Owner!
+            </h2>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Thank you
+              {caretakerName.trim() ? `, ${caretakerName.trim()}` : ""}. Your
+              inspection walkthrough for{" "}
+              <span className="font-semibold text-[#18231F]">
+                {caretakerMode.propertyName}
+              </span>{" "}
+              has been saved and sent to the property owner.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] p-4 grid grid-cols-2 gap-3 text-left">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                Frames captured
+              </p>
+              <p className="mt-0.5 text-lg font-semibold text-[#143A2E] tabular-nums">
+                {completedFrameCount}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                Property
+              </p>
+              <p className="mt-0.5 text-sm font-semibold text-[#18231F] truncate">
+                {caretakerMode.propertyName}
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-500 leading-relaxed">
+            The property owner will review your captured photos and notes in
+            their private dashboard. You can close this page now.
+          </p>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEvidenceItems([]);
+              setCaptions([]);
+              setPhase("gate");
+            }}
+            className="inline-flex items-center justify-center rounded-xl border border-[#E2E5DF] bg-white px-5 py-2.5 text-sm font-semibold text-[#143A2E] hover:bg-[#F7F7F4] transition-colors min-h-[44px]"
+          >
+            Inspect another room
+          </button>
+        </section>
+      </div>
+    );
+  }
+
   // Pre-session consent gate
   if (phase === "gate" || phase === "connecting") {
     return (
       <div className="mx-auto max-w-2xl space-y-6">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-[#143A2E]">
-            Live property inspection
-          </h1>
-          <p className="text-sm text-slate-600">
-            Walk through rooms with real-time voice guidance, frame capture, and
-            Telangana SoR rate checks.
-          </p>
-        </div>
+        {!caretakerMode && (
+          <div className="space-y-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-[#143A2E]">
+              Live property inspection
+            </h1>
+            <p className="text-sm text-slate-600">
+              Walk through rooms with real-time voice guidance, frame capture,
+              and Telangana SoR rate checks.
+            </p>
+          </div>
+        )}
 
         <section className="rounded-2xl border border-[#E2E5DF] bg-white p-5 sm:p-6 space-y-5">
+          {/* Language Switcher Pill */}
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-slate-600">
+              Voice &amp; guidance language
+            </span>
+            <div
+              role="radiogroup"
+              aria-label="Live inspection language"
+              className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+            >
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const selected = language === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={phase === "connecting"}
+                    onClick={() => setLanguage(opt.value)}
+                    className={`rounded-xl border px-3 py-2 text-xs sm:text-sm font-semibold transition-colors min-h-[44px] ${
+                      selected
+                        ? "border-[#143A2E] bg-[#143A2E] text-white"
+                        : "border-[#E2E5DF] bg-[#F7F7F4] text-[#18231F] hover:bg-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
+            {caretakerMode ? (
+              <div className="space-y-1.5">
                 <label
-                  htmlFor="live-property"
+                  htmlFor="caretaker-name"
                   className="block text-xs font-medium text-slate-600"
                 >
-                  Property
+                  Your name (optional)
                 </label>
-                <button
-                  type="button"
+                <input
+                  id="caretaker-name"
+                  type="text"
+                  value={caretakerName}
+                  onChange={(e) => setCaretakerName(e.target.value)}
                   disabled={phase === "connecting"}
-                  onClick={() => setShowAddProperty((v) => !v)}
-                  className="text-xs font-semibold text-[#143A2E] hover:underline"
-                >
-                  {showAddProperty ? "Cancel" : "+ Add property"}
-                </button>
+                  placeholder="e.g., Ramesh (Caretaker)"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                />
               </div>
-              <select
-                id="live-property"
-                value={propertyId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setPropertyId(nextId);
-                  const found = properties.find((p) => p.property_id === nextId);
-                  if (found?.rooms?.length) {
-                    setRoom(found.rooms[0]);
-                  }
-                }}
-                disabled={phase === "connecting"}
-                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
-              >
-                {properties.length === 0 ? (
-                  <option value="HYD-001">
-                    HYD-001 — Banjara Hills 2BHK (GHMC)
-                  </option>
-                ) : (
-                  properties.map((p) => (
-                    <option key={p.property_id} value={p.property_id}>
-                      {p.property_id} — {p.name} ({p.zone})
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="live-property"
+                    className="block text-xs font-medium text-slate-600"
+                  >
+                    Property
+                  </label>
+                  <button
+                    type="button"
+                    disabled={phase === "connecting"}
+                    onClick={() => setShowAddProperty((v) => !v)}
+                    className="text-xs font-semibold text-[#143A2E] hover:underline"
+                  >
+                    {showAddProperty ? "Cancel" : "+ Add property"}
+                  </button>
+                </div>
+                <select
+                  id="live-property"
+                  value={propertyId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setPropertyId(nextId);
+                    const found = properties.find(
+                      (p) => p.property_id === nextId
+                    );
+                    if (found?.rooms?.length) {
+                      setRoom(found.rooms[0]);
+                    }
+                  }}
+                  disabled={phase === "connecting"}
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                >
+                  {properties.length === 0 ? (
+                    <option value="HYD-001">
+                      HYD-001 — Banjara Hills 2BHK (GHMC)
                     </option>
-                  ))
-                )}
-              </select>
-            </div>
+                  ) : (
+                    properties.map((p) => (
+                      <option key={p.property_id} value={p.property_id}>
+                        {p.property_id} — {p.name} ({p.zone})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -826,7 +1045,7 @@ export default function LiveInspectorStudio() {
             </div>
           </div>
 
-          {showAddProperty && (
+          {!caretakerMode && showAddProperty && (
             <form
               onSubmit={(e) => void handleQuickCreateProperty(e)}
               className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3"
@@ -947,8 +1166,9 @@ export default function LiveInspectorStudio() {
               {propertyId}
             </span>
             <span>·</span>
-            <span className="truncate">
-              {selectedProperty?.name ?? "Banjara Hills 2BHK"}
+            <span className="truncate">{activePropertyName}</span>
+            <span className="rounded-full bg-[#143A2E]/10 px-2 py-0.5 text-[11px] font-semibold text-[#143A2E]">
+              {activeLanguageLabel}
             </span>
           </div>
         </div>
@@ -1272,56 +1492,58 @@ export default function LiveInspectorStudio() {
             )}
           </section>
 
-          {/* Telangana SoR Benchmarks */}
-          <section className="rounded-2xl border border-[#E2E5DF] bg-white p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[#143A2E]">
-                Telangana SoR benchmarks
-              </h2>
-              <span className="rounded-full bg-[#F7F7F4] border border-[#E2E5DF] px-2.5 py-0.5 text-xs font-medium text-slate-700 tabular-nums">
-                {sorBenchmarks.length}
-              </span>
-            </div>
-
-            {sorBenchmarks.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-[#E2E5DF] px-3.5 py-5 text-center text-xs text-slate-500">
-                Ask about any repair rate to see Telangana SoR bands.
-              </p>
-            ) : (
-              <div className="space-y-2.5 max-h-64 overflow-y-auto pr-0.5">
-                {sorBenchmarks.map((b) => (
-                  <div
-                    key={b.id}
-                    className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/60 p-3 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#143A2E]">
-                        {b.item_code}
-                      </span>
-                      <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
-                        {b.record_status}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#18231F] leading-snug">
-                      {b.description}
-                    </p>
-                    <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#E2E5DF]/70 tabular-nums">
-                      <span className="text-sm font-semibold text-[#143A2E]">
-                        {formatINRCompact(b.band_low)} –{" "}
-                        {formatINRCompact(b.band_high)}
-                      </span>
-                      <span className="text-[11px] text-slate-500">
-                        per {b.unit}
-                        {b.zone ? ` · ${b.zone}` : ""}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+          {/* Telangana SoR Benchmarks (Owner mode only — kept private in Caretaker mode) */}
+          {!caretakerMode && (
+            <section className="rounded-2xl border border-[#E2E5DF] bg-white p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#143A2E]">
+                  Telangana SoR benchmarks
+                </h2>
+                <span className="rounded-full bg-[#F7F7F4] border border-[#E2E5DF] px-2.5 py-0.5 text-xs font-medium text-slate-700 tabular-nums">
+                  {sorBenchmarks.length}
+                </span>
               </div>
-            )}
-          </section>
 
-          {/* Finalize & Create Audit CTA */}
+              {sorBenchmarks.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#E2E5DF] px-3.5 py-5 text-center text-xs text-slate-500">
+                  Ask about any repair rate to see Telangana SoR bands.
+                </p>
+              ) : (
+                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-0.5">
+                  {sorBenchmarks.map((b) => (
+                    <div
+                      key={b.id}
+                      className="rounded-xl border border-[#E2E5DF] bg-[#F7F7F4]/60 p-3 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold text-[#143A2E]">
+                          {b.item_code}
+                        </span>
+                        <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
+                          {b.record_status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#18231F] leading-snug">
+                        {b.description}
+                      </p>
+                      <div className="flex items-baseline justify-between gap-2 pt-1 border-t border-[#E2E5DF]/70 tabular-nums">
+                        <span className="text-sm font-semibold text-[#143A2E]">
+                          {formatINRCompact(b.band_low)} –{" "}
+                          {formatINRCompact(b.band_high)}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          per {b.unit}
+                          {b.zone ? ` · ${b.zone}` : ""}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Finalize CTA */}
           <div className="rounded-2xl border border-[#E2E5DF] bg-white p-4 space-y-2.5">
             <button
               type="button"
@@ -1329,11 +1551,18 @@ export default function LiveInspectorStudio() {
               onClick={handleFinalize}
               className="w-full inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-5 py-3 text-sm font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-60 transition-colors min-h-[48px]"
             >
-              {finalizing ? "Creating audit..." : "Finish & create audit"}
+              {caretakerMode
+                ? finalizing
+                  ? "Sending to owner..."
+                  : "Finish & send to owner"
+                : finalizing
+                ? "Creating audit..."
+                : "Finish & create audit"}
             </button>
             <p className="text-[11px] text-slate-500 text-center">
-              Converts captured frames and SoR checks into a saved property
-              audit.
+              {caretakerMode
+                ? "Sends your captured room frames directly to the property owner."
+                : "Converts captured frames and SoR checks into a saved property audit."}
               {modelName ? ` Model: ${modelName}.` : ""}
             </p>
           </div>

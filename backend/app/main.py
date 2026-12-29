@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from google.adk.agents.live_request_queue import LiveRequestQueue
 from google.adk.runners import Runner
@@ -23,9 +24,11 @@ from app.agent.live_inspector import (
     LiveSessionState,
     build_live_inspector_agent,
     create_live_tools,
+    normalize_language,
 )
 from app.agent.orchestrator import run_full_audit_pipeline
 from app.agent.tools import generate_repair_request
+from app.auth import get_owner_id, get_owner_profile, login_owner
 from app.config import get_settings
 from app.pricing.engine import audit_quotation
 from app.pricing.rate_card import get_by_code, list_records
@@ -33,6 +36,7 @@ from app.schemas.common import Zone
 from app.schemas.quotation import Quotation, QuotationLineItem
 from app.schemas.sor import SoRRecord
 from app.services.gemini_service import analyze_inspection_pair, extract_quotation_document
+from app.services.pdf_report import generate_audit_pdf
 from app.services.store import store
 
 APP_VERSION = "0.1.0"
@@ -111,6 +115,16 @@ class RepairRequestDraftPayload(BaseModel):
     custom_notes: str = Field(default="")
     owner_name: str = Field(default="Property Owner")
     contractor_name: str | None = None
+
+
+class LoginRequest(BaseModel):
+    name: str | None = None
+    email: str | None = None
+    mode: str | None = None
+
+
+class CaretakerInviteRequest(BaseModel):
+    note: str = Field(default="")
 
 
 def _fmt2(value: Decimal | None) -> str | None:
@@ -408,25 +422,56 @@ def get_hyd001_demo_audit() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Direct Test Auth Endpoints (v2)
+# ---------------------------------------------------------------------------
+
+
+@app.post("/api/v1/auth/login")
+def auth_login(payload: LoginRequest) -> dict[str, Any]:
+    """Direct test login returning deterministic owner_id (or demo-owner)."""
+    try:
+        return login_owner(
+            name=payload.name,
+            email=payload.email,
+            mode=payload.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(request: Request) -> dict[str, Any]:
+    """Return the active owner profile resolved from X-Owner-Id."""
+    owner_id = get_owner_id(request)
+    return get_owner_profile(owner_id)
+
+
+# ---------------------------------------------------------------------------
 # Sprint 2-3 Endpoints: Properties & Full Audit Workflow
 # ---------------------------------------------------------------------------
 
 
 @app.get("/api/v1/properties")
-def list_properties() -> dict[str, Any]:
-    """List all tracked properties with latest audit summaries."""
-    items = store.list_properties()
+def list_properties(request: Request) -> dict[str, Any]:
+    """List HYD-001 plus properties belonging to the active owner."""
+    owner_id = get_owner_id(request)
+    items = store.list_properties(owner_id=owner_id)
     return {"count": len(items), "items": items}
 
 
 @app.post("/api/v1/properties", status_code=status.HTTP_201_CREATED)
-def create_property(payload: CreatePropertyRequest) -> dict[str, Any]:
-    """Create a new property record."""
+def create_property(payload: CreatePropertyRequest, request: Request) -> dict[str, Any]:
+    """Create a new property record scoped to the active owner."""
+    owner_id = get_owner_id(request)
     return store.create_property(
         name=payload.name,
         city=payload.city,
         zone=payload.zone,
         rooms=payload.rooms,
+        owner_id=owner_id,
     )
 
 
@@ -439,10 +484,53 @@ def get_property_detail(property_id: str) -> dict[str, Any]:
     return prop
 
 
+@app.post(
+    "/api/v1/properties/{property_id}/caretaker-invite",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_caretaker_invite_endpoint(
+    property_id: str,
+    request: Request,
+    payload: CaretakerInviteRequest | None = None,
+) -> dict[str, Any]:
+    """Create a shareable caretaker walkthrough invite token for a property."""
+    prop = store.get_property(property_id)
+    if not prop:
+        raise HTTPException(status_code=404, detail=f"Property '{property_id}' not found.")
+    owner_id = get_owner_id(request)
+    note = payload.note if payload else ""
+    invite = store.create_caretaker_invite(
+        property_id=property_id,
+        owner_id=owner_id,
+        note=note,
+    )
+    return invite
+
+
+@app.get("/api/v1/walkthrough/{token}")
+def get_caretaker_walkthrough(token: str) -> dict[str, Any]:
+    """Public caretaker lookup returning safe non-financial property walkthrough context only."""
+    invite = store.get_caretaker_invite(token)
+    if not invite:
+        raise HTTPException(status_code=404, detail="Caretaker invite link not found.")
+    return {
+        "token": invite["token"],
+        "property_id": invite["property_id"],
+        "property_name": invite["property_name"],
+        "city": invite["city"],
+        "zone": invite["zone"],
+        "rooms": invite["rooms"],
+        "note": invite["note"],
+        "status": invite["status"],
+        "completed_at": invite["completed_at"],
+    }
+
+
 @app.get("/api/v1/audits")
-def list_audits() -> dict[str, Any]:
-    """List recent audit summaries."""
-    items = store.list_audits()
+def list_audits(request: Request) -> dict[str, Any]:
+    """List hyd-001 plus audits belonging to the active owner."""
+    owner_id = get_owner_id(request)
+    items = store.list_audits(owner_id=owner_id)
     return {"count": len(items), "items": items}
 
 
@@ -453,6 +541,22 @@ def get_audit_detail(audit_id: str) -> dict[str, Any]:
     if not audit:
         raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
     return audit
+
+
+@app.get("/api/v1/audits/{audit_id}/report.pdf")
+def download_audit_report_pdf(audit_id: str) -> Response:
+    """Generate and return a branded ReportLab PDF audit report."""
+    audit = store.get_audit(audit_id)
+    if not audit:
+        raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    pdf_bytes = generate_audit_pdf(audit)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="gharaudit-{audit_id}.pdf"'
+        },
+    )
 
 
 @app.post("/api/v1/audits/compare")
@@ -618,8 +722,9 @@ async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
 
 
 @app.post("/api/v1/audits/run")
-def run_audit_endpoint(payload: RunAuditRequest) -> dict[str, Any]:
+def run_audit_endpoint(payload: RunAuditRequest, request: Request) -> dict[str, Any]:
     """Run deterministic Python audit + evidence matching + ADK tool trace and save to store."""
+    owner_id = get_owner_id(request)
     prop = store.get_property(payload.property_id)
     property_name = (
         payload.property_name
@@ -642,7 +747,7 @@ def run_audit_endpoint(payload: RunAuditRequest) -> dict[str, Any]:
         owner_name=payload.owner_name,
         use_live_gemini=False,
     )
-    return store.save_audit(audit_record)
+    return store.save_audit(audit_record, owner_id=owner_id)
 
 
 @app.put("/api/v1/audits/{audit_id}/quotation")
@@ -710,10 +815,28 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
     cfg = get_settings()
     session_id = uuid.uuid4().hex[:10]
     is_live = bool(cfg.GEMINI_API_KEY and cfg.GEMINI_API_KEY.strip())
+
+    qp = websocket.query_params
+    lang = normalize_language(qp.get("lang"))
+    raw_token = (qp.get("token") or "").strip() or None
+    caretaker_name = (qp.get("caretaker_name") or "").strip() or None
+    owner_id = (qp.get("owner_id") or "demo-owner").strip() or "demo-owner"
+    resolved_token: str | None = None
+
+    if raw_token:
+        invite = store.get_caretaker_invite(raw_token)
+        if invite:
+            owner_id = invite["owner_id"]
+            resolved_token = raw_token
+
     state = LiveSessionState(
         session_id=session_id,
         property_id=property_id,
         analysis_mode="live_gemini" if is_live else "synthetic_replay",
+        language=lang,
+        caretaker_token=resolved_token,
+        caretaker_name=caretaker_name,
+        owner_id=owner_id,
     )
     tools_map = create_live_tools(state)
     send_lock = asyncio.Lock()
@@ -737,6 +860,7 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                     "execution_mode": "unavailable",
                     "model": cfg.LIVE_MODEL,
                     "session_id": session_id,
+                    "language": state.language,
                     "message": (
                         "GEMINI_API_KEY is not configured on the server. "
                         "Manual capture and finalize still work."
@@ -816,6 +940,7 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
             "execution_mode": "live_gemini",
             "model": cfg.LIVE_MODEL,
             "session_id": session_id,
+            "language": state.language,
             "message": "Connected to Gemini 4 Live Inspector.",
         }
     )

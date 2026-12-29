@@ -7,6 +7,7 @@ inspection timeline, and live-computed deterministic audit `hyd-001`.
 from __future__ import annotations
 
 import copy
+import secrets
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -44,6 +45,7 @@ class AuditStore:
     def __init__(self) -> None:
         self._properties: dict[str, dict[str, Any]] = {}
         self._audits: dict[str, dict[str, Any]] = {}
+        self._caretaker_invites: dict[str, dict[str, Any]] = {}
         self._seed_hyd001()
 
     def _seed_hyd001(self) -> None:
@@ -51,6 +53,7 @@ class AuditStore:
         prop_name = "Banjara Hills 2BHK — Unit 4B (Synthetic Demo)"
         self._properties[prop_id] = {
             "property_id": prop_id,
+            "owner_id": "demo-owner",
             "name": prop_name,
             "city": "Hyderabad",
             "zone": "GHMC",
@@ -104,6 +107,7 @@ class AuditStore:
             analysis_mode="synthetic_replay",
             use_live_gemini=False,
         )
+        seeded_audit["owner_id"] = "demo-owner"
         self._audits["hyd-001"] = seeded_audit
 
     def _build_property_summary(self, prop: dict[str, Any]) -> dict[str, Any]:
@@ -114,6 +118,7 @@ class AuditStore:
 
         return {
             "property_id": prop_id,
+            "owner_id": prop.get("owner_id", "demo-owner"),
             "name": prop["name"],
             "city": prop["city"],
             "zone": prop["zone"],
@@ -130,6 +135,7 @@ class AuditStore:
     def _build_audit_summary(self, audit: dict[str, Any]) -> dict[str, Any]:
         return {
             "audit_id": audit["audit_id"],
+            "owner_id": audit.get("owner_id", "demo-owner"),
             "created_at": audit["created_at"],
             "property_id": audit["property_id"],
             "property_name": audit["property_name"],
@@ -148,8 +154,14 @@ class AuditStore:
             "arithmetic_valid": audit["arithmetic_check"]["is_valid"],
         }
 
-    def list_properties(self) -> list[dict[str, Any]]:
-        return [self._build_property_summary(p) for p in self._properties.values()]
+    def list_properties(self, owner_id: str = "demo-owner") -> list[dict[str, Any]]:
+        resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
+        return [
+            self._build_property_summary(p)
+            for p in self._properties.values()
+            if p["property_id"] == "HYD-001"
+            or p.get("owner_id", "demo-owner") == resolved_owner
+        ]
 
     def create_property(
         self,
@@ -157,6 +169,7 @@ class AuditStore:
         city: str = "Hyderabad",
         zone: str = "GHMC",
         rooms: list[str] | None = None,
+        owner_id: str = "demo-owner",
     ) -> dict[str, Any]:
         next_num = len(self._properties) + 1
         prop_id = f"HYD-{next_num:03d}"
@@ -165,10 +178,12 @@ class AuditStore:
 
         room_list = [r.strip() for r in (rooms or ["Master Bedroom", "Living Room", "Bathroom", "Kitchen"]) if r.strip()]
         normalized_zone = "GHMC" if zone.strip().lower() == "ghmc" else "NON_GHMC"
+        resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
         today = _utc_date()
 
         prop = {
             "property_id": prop_id,
+            "owner_id": resolved_owner,
             "name": name.strip(),
             "city": city.strip() or "Hyderabad",
             "zone": normalized_zone,
@@ -207,8 +222,18 @@ class AuditStore:
             "audits": prop_audits,
         }
 
-    def save_audit(self, audit_record: dict[str, Any]) -> dict[str, Any]:
+    def save_audit(
+        self,
+        audit_record: dict[str, Any],
+        owner_id: str | None = None,
+    ) -> dict[str, Any]:
         stored = copy.deepcopy(audit_record)
+        resolved_owner = (
+            (owner_id or "").strip()
+            or str(stored.get("owner_id") or "").strip()
+            or "demo-owner"
+        )
+        stored["owner_id"] = resolved_owner
         audit_id = stored["audit_id"]
         self._audits[audit_id] = stored
 
@@ -238,8 +263,14 @@ class AuditStore:
         audit = self._audits.get(audit_id)
         return copy.deepcopy(audit) if audit else None
 
-    def list_audits(self) -> list[dict[str, Any]]:
-        summaries = [self._build_audit_summary(a) for a in self._audits.values()]
+    def list_audits(self, owner_id: str = "demo-owner") -> list[dict[str, Any]]:
+        resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
+        summaries = [
+            self._build_audit_summary(a)
+            for a in self._audits.values()
+            if a["audit_id"] == "hyd-001"
+            or a.get("owner_id", "demo-owner") == resolved_owner
+        ]
         summaries.sort(key=lambda a: a.get("created_at", ""), reverse=True)
         return summaries
 
@@ -286,6 +317,7 @@ class AuditStore:
         )
         updated["created_at"] = existing["created_at"]
         updated["updated_at"] = _utc_now_iso()
+        updated["owner_id"] = existing.get("owner_id", "demo-owner")
         self._audits[audit_id] = updated
         return copy.deepcopy(updated)
 
@@ -303,6 +335,60 @@ class AuditStore:
         drafts[channel] = draft_text
         drafts["updated_at"] = updated_at
         return copy.deepcopy(drafts)
+
+    def create_caretaker_invite(
+        self,
+        property_id: str,
+        owner_id: str,
+        note: str = "",
+    ) -> dict[str, Any]:
+        prop = self._properties.get(property_id)
+        if not prop:
+            raise KeyError(f"Property '{property_id}' not found.")
+
+        token = secrets.token_urlsafe(9)
+        while token in self._caretaker_invites:
+            token = secrets.token_urlsafe(9)
+
+        resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
+        invite: dict[str, Any] = {
+            "token": token,
+            "property_id": prop["property_id"],
+            "owner_id": resolved_owner,
+            "property_name": prop["name"],
+            "city": prop["city"],
+            "zone": prop["zone"],
+            "rooms": list(prop["rooms"]),
+            "note": (note or "").strip(),
+            "status": "pending",
+            "created_at": _utc_now_iso(),
+            "completed_at": None,
+            "caretaker_name": None,
+            "audit_id": None,
+        }
+        self._caretaker_invites[token] = invite
+        return copy.deepcopy(invite)
+
+    def get_caretaker_invite(self, token: str) -> dict[str, Any] | None:
+        invite = self._caretaker_invites.get((token or "").strip())
+        return copy.deepcopy(invite) if invite else None
+
+    def complete_caretaker_invite(
+        self,
+        token: str,
+        audit_id: str,
+        caretaker_name: str = "",
+    ) -> dict[str, Any] | None:
+        invite = self._caretaker_invites.get((token or "").strip())
+        if not invite:
+            return None
+        invite["status"] = "completed"
+        invite["completed_at"] = _utc_now_iso()
+        invite["audit_id"] = audit_id
+        cleaned_name = (caretaker_name or "").strip()
+        if cleaned_name:
+            invite["caretaker_name"] = cleaned_name
+        return copy.deepcopy(invite)
 
 
 store = AuditStore()

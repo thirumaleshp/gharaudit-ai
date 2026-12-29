@@ -1,6 +1,8 @@
+import { getStoredOwner } from "@/lib/auth";
 import type {
   AuditDetail,
   AuditListResponse,
+  CaretakerInvite,
   CompareResponse,
   CreatePropertyPayload,
   DemoAuditResponse,
@@ -9,12 +11,29 @@ import type {
   ExtractQuotationResponse,
   HealthResponse,
   InspectionFinding,
+  OwnerProfile,
   PropertyDetail,
   PropertyListResponse,
   PropertySummary,
   RepairRequestDraft,
   SoRListResponse,
 } from "@/types/audit";
+
+function withOwnerHeaders(init?: RequestInit): RequestInit {
+  const headers = new Headers(init?.headers);
+  const owner = getStoredOwner();
+  if (owner?.owner_id && !headers.has("X-Owner-Id")) {
+    headers.set("X-Owner-Id", owner.owner_id);
+  }
+  return {
+    ...init,
+    headers,
+  };
+}
+
+function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return fetch(input, withOwnerHeaders(init));
+}
 
 async function parseError(res: Response): Promise<string> {
   try {
@@ -33,19 +52,19 @@ async function parseError(res: Response): Promise<string> {
 }
 
 export async function getHealth(): Promise<HealthResponse> {
-  const res = await fetch("/api/health", { cache: "no-store" });
+  const res = await apiFetch("/api/health", { cache: "no-store" });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 export async function getSoRList(): Promise<SoRListResponse> {
-  const res = await fetch("/api/v1/sor", { cache: "no-store" });
+  const res = await apiFetch("/api/v1/sor", { cache: "no-store" });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 export async function getProperties(): Promise<PropertyListResponse> {
-  const res = await fetch("/api/v1/properties", { cache: "no-store" });
+  const res = await apiFetch("/api/v1/properties", { cache: "no-store" });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
@@ -53,7 +72,7 @@ export async function getProperties(): Promise<PropertyListResponse> {
 export async function createProperty(
   payload: CreatePropertyPayload
 ): Promise<PropertySummary> {
-  const res = await fetch("/api/v1/properties", {
+  const res = await apiFetch("/api/v1/properties", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -63,7 +82,7 @@ export async function createProperty(
 }
 
 export async function getPropertyDetail(id: string): Promise<PropertyDetail> {
-  const res = await fetch(`/api/v1/properties/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/api/v1/properties/${encodeURIComponent(id)}`, {
     cache: "no-store",
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -71,7 +90,7 @@ export async function getPropertyDetail(id: string): Promise<PropertyDetail> {
 }
 
 export async function getAudits(): Promise<AuditListResponse> {
-  const res = await fetch("/api/v1/audits", { cache: "no-store" });
+  const res = await apiFetch("/api/v1/audits", { cache: "no-store" });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
@@ -236,7 +255,7 @@ export function buildFallbackRepairDraft(
 }
 
 export async function getAuditDetail(id: string): Promise<AuditDetail> {
-  const res = await fetch(`/api/v1/audits/${encodeURIComponent(id)}`, {
+  const res = await apiFetch(`/api/v1/audits/${encodeURIComponent(id)}`, {
     cache: "no-store",
   });
   if (res.ok) {
@@ -249,7 +268,7 @@ export async function getAuditDetail(id: string): Promise<AuditDetail> {
 
   // Fallback to canonical HYD-001 demo endpoint if requested
   if (id.toLowerCase() === "hyd-001" || id.toLowerCase() === "demo") {
-    const demoRes = await fetch("/api/v1/demo/hyd-001", { cache: "no-store" });
+    const demoRes = await apiFetch("/api/v1/demo/hyd-001", { cache: "no-store" });
     if (demoRes.ok) {
       const demo: DemoAuditResponse = await demoRes.json();
       return hydrateDemoToAuditDetail(demo, "hyd-001");
@@ -262,7 +281,7 @@ export async function getAuditDetail(id: string): Promise<AuditDetail> {
 export async function compareInspectionImages(
   formData: FormData
 ): Promise<CompareResponse> {
-  const res = await fetch("/api/v1/audits/compare", {
+  const res = await apiFetch("/api/v1/audits/compare", {
     method: "POST",
     body: formData,
   });
@@ -273,7 +292,7 @@ export async function compareInspectionImages(
 export async function extractQuotationFile(
   formData: FormData
 ): Promise<ExtractQuotationResponse> {
-  const res = await fetch("/api/v1/audits/extract-quotation", {
+  const res = await apiFetch("/api/v1/audits/extract-quotation", {
     method: "POST",
     body: formData,
   });
@@ -294,7 +313,7 @@ export interface RunAuditPayload {
 export async function runDeterministicAudit(
   payload: RunAuditPayload
 ): Promise<AuditDetail> {
-  const res = await fetch("/api/v1/audits/run", {
+  const res = await apiFetch("/api/v1/audits/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -307,7 +326,7 @@ export async function updateAuditQuotation(
   auditId: string,
   quotation: ExtractedQuotation
 ): Promise<AuditDetail> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/v1/audits/${encodeURIComponent(auditId)}/quotation`,
     {
       method: "PUT",
@@ -323,7 +342,7 @@ export async function regenerateRepairRequest(
   auditId: string,
   channel: "whatsapp" | "email"
 ): Promise<RepairRequestDraft> {
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/v1/audits/${encodeURIComponent(auditId)}/repair-request`,
     {
       method: "POST",
@@ -331,6 +350,51 @@ export async function regenerateRepairRequest(
       body: JSON.stringify({ channel }),
     }
   );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function loginTestOwner(payload: {
+  name: string;
+  email: string;
+}): Promise<OwnerProfile> {
+  const res = await apiFetch("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  const data = (await res.json()) as Partial<OwnerProfile>;
+  return {
+    owner_id: String(data.owner_id || "demo-owner"),
+    name: String(data.name || payload.name),
+    email: String(data.email || payload.email),
+    is_demo: Boolean(data.is_demo ?? false),
+  };
+}
+
+export async function createCaretakerInvite(
+  propertyId: string,
+  payload?: { note?: string; caretaker_name?: string }
+): Promise<CaretakerInvite> {
+  const res = await apiFetch(
+    `/api/v1/properties/${encodeURIComponent(propertyId)}/caretaker-invite`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload ?? {}),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function getCaretakerWalkthrough(
+  token: string
+): Promise<CaretakerInvite> {
+  const res = await fetch(`/api/v1/walkthrough/${encodeURIComponent(token)}`, {
+    cache: "no-store",
+  });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }

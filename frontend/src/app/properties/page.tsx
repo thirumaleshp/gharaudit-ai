@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { HealthBadge } from "@/components/StatusPill";
-import { createProperty, getProperties } from "@/lib/api";
+import { createCaretakerInvite, createProperty, getProperties } from "@/lib/api";
 import { formatINR } from "@/lib/format";
-import type { PropertySummary } from "@/types/audit";
+import type { CaretakerInvite, PropertySummary } from "@/types/audit";
 
 const DEFAULT_ROOMS = ["Bedroom", "Living Room", "Bathroom", "Kitchen"];
 
@@ -23,6 +23,14 @@ export default function PropertiesPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Invite Caretaker modal state
+  const [inviteTarget, setInviteTarget] = useState<PropertySummary | null>(null);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteData, setInviteData] = useState<CaretakerInvite | null>(null);
+  const [inviteLink, setInviteLink] = useState("");
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const loadProperties = useCallback(async () => {
     setLoading(true);
@@ -42,6 +50,49 @@ export default function PropertiesPage() {
   useEffect(() => {
     void loadProperties();
   }, [loadProperties]);
+
+  async function handleInviteCaretaker(prop: PropertySummary) {
+    setInviteTarget(prop);
+    setInviteLoading(true);
+    setInviteError(null);
+    setInviteData(null);
+    setInviteLink("");
+    setCopiedLink(false);
+    try {
+      const res = await createCaretakerInvite(prop.property_id);
+      const url = `${window.location.origin}/walkthrough/${encodeURIComponent(
+        res.token
+      )}`;
+      setInviteData(res);
+      setInviteLink(url);
+    } catch (err) {
+      setInviteError(
+        err instanceof Error
+          ? err.message
+          : "Could not create caretaker invite link."
+      );
+    } finally {
+      setInviteLoading(false);
+    }
+  }
+
+  async function handleCopyInviteLink() {
+    if (!inviteLink) return;
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setInviteError("Could not copy automatically. Please select and copy the link.");
+    }
+  }
+
+  const whatsappShareUrl =
+    inviteTarget && inviteLink
+      ? `https://wa.me/?text=${encodeURIComponent(
+          `Namaste! Could you please do a quick live camera walkthrough of ${inviteTarget.name} (${inviteTarget.city}) using this GharAudit link?\n\n${inviteLink}\n\nNo login needed — you can speak in English, తెలుగు, हिन्दी, or Hinglish. The photos will come straight to me. Thank you!`
+        )}`
+      : "";
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
@@ -217,7 +268,14 @@ export default function PropertiesPage() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleInviteCaretaker(prop)}
+                    className="flex-1 sm:flex-initial inline-flex items-center justify-center rounded-xl border border-[#143A2E]/30 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-[#143A2E] hover:bg-emerald-100/80 transition-colors min-h-[44px] whitespace-nowrap"
+                  >
+                    Invite Caretaker
+                  </button>
                   <Link
                     href={`/properties/${encodeURIComponent(prop.property_id)}`}
                     className="flex-1 sm:flex-initial inline-flex items-center justify-center rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[44px]"
@@ -236,6 +294,107 @@ export default function PropertiesPage() {
               </div>
             </article>
           ))}
+        </div>
+      )}
+
+      {/* Invite Caretaker Share Modal */}
+      {inviteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="invite-caretaker-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4 backdrop-blur-xs"
+        >
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E5DF]">
+              <div>
+                <h2
+                  id="invite-caretaker-title"
+                  className="text-lg font-semibold text-[#143A2E]"
+                >
+                  Invite Caretaker for Walkthrough
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {inviteTarget.name} ({inviteTarget.property_id}) · Login-free
+                  camera link
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteTarget(null)}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Close invite modal"
+              >
+                ✕
+              </button>
+            </div>
+
+            {inviteLoading ? (
+              <div className="py-6 text-center text-sm text-slate-600">
+                Generating secure walkthrough link...
+              </div>
+            ) : inviteError ? (
+              <div className="space-y-3">
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+                >
+                  {inviteError}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleInviteCaretaker(inviteTarget)}
+                  className="rounded-xl bg-[#143A2E] px-4 py-2.5 text-xs font-semibold text-white min-h-[44px]"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : inviteData && inviteLink ? (
+              <div className="space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Share this link with your caretaker or tenant in{" "}
+                  {inviteTarget.city}. They can walk through rooms in English,
+                  తెలుగు, हिन्दी, or Hinglish without signing in. Your repair
+                  quotes stay completely private.
+                </p>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="caretaker-invite-link"
+                    className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
+                  >
+                    Walkthrough Link
+                  </label>
+                  <input
+                    id="caretaker-invite-link"
+                    type="text"
+                    readOnly
+                    value={inviteLink}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 font-mono text-xs text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyInviteLink()}
+                    className="flex-1 inline-flex items-center justify-center rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-4 py-2.5 text-sm font-semibold text-[#143A2E] hover:bg-emerald-50 transition-colors min-h-[44px]"
+                  >
+                    {copiedLink ? "Link Copied!" : "Copy Link"}
+                  </button>
+                  <a
+                    href={whatsappShareUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex-1 inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0F2D24] transition-colors min-h-[44px]"
+                  >
+                    Share on WhatsApp ↗
+                  </a>
+                </div>
+              </div>
+            ) : null}
+          </div>
         </div>
       )}
 

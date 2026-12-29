@@ -110,6 +110,62 @@ def _match_sor_record(work_description: str) -> SoRRecord | None:
     return None
 
 
+SUPPORTED_LANGUAGES = {"en", "te", "hi", "hinglish"}
+
+_LANGUAGE_DIRECTIVES: dict[str, str] = {
+    "te": (
+        "\n\nLANGUAGE REQUIREMENT (TELUGU / తెలుగు):\n"
+        "- Speak aloud and produce captions in natural, polite Telugu (తెలుగు) suited for a "
+        "Hyderabad caretaker (use respectful forms like 'మీరు' and 'అండి').\n"
+        "- IMPORTANT: Always pass ALL tool arguments (`room_name`, `defect_type`, "
+        "`observation_note`, `summary`, `work_description`) in clean, concise English so the "
+        "NRI property owner's written audit report stays in English."
+    ),
+    "hi": (
+        "\n\nLANGUAGE REQUIREMENT (HINDI / हिन्दी):\n"
+        "- Speak aloud and produce captions in natural, polite Hindi (हिन्दी) suited for a "
+        "local caretaker (use respectful forms like 'आप' and 'जी').\n"
+        "- IMPORTANT: Always pass ALL tool arguments (`room_name`, `defect_type`, "
+        "`observation_note`, `summary`, `work_description`) in clean, concise English so the "
+        "NRI property owner's written audit report stays in English."
+    ),
+    "hinglish": (
+        "\n\nLANGUAGE REQUIREMENT (HINGLISH):\n"
+        "- Speak aloud and produce captions in warm, conversational Hinglish (natural mix of "
+        "everyday Hindi and English used in Hyderabad/India).\n"
+        "- IMPORTANT: Always pass ALL tool arguments (`room_name`, `defect_type`, "
+        "`observation_note`, `summary`, `work_description`) in clean, concise English so the "
+        "NRI property owner's written audit report stays in English."
+    ),
+}
+
+
+def normalize_language(lang: str | None) -> str:
+    """Normalize a requested language code to one of 'en', 'te', 'hi', or 'hinglish'."""
+    cleaned = (lang or "en").strip().lower()
+    return cleaned if cleaned in SUPPORTED_LANGUAGES else "en"
+
+
+def build_live_system_instruction(
+    language: str = "en",
+    caretaker_name: str | None = None,
+) -> str:
+    """Build the dynamic system instruction for the Gemini Live inspector."""
+    norm_lang = normalize_language(language)
+    instruction = LIVE_INSPECTOR_SYSTEM_INSTRUCTION
+    directive = _LANGUAGE_DIRECTIVES.get(norm_lang)
+    if directive:
+        instruction = f"{instruction}{directive}"
+    cleaned_name = (caretaker_name or "").strip()
+    if cleaned_name:
+        instruction = (
+            f"{instruction}\n\nCARETAKER CONTEXT:\n"
+            f"- The person holding the camera is {cleaned_name}. Greet them politely by name "
+            "and keep instructions clear and respectful."
+        )
+    return instruction
+
+
 @dataclass
 class LiveSessionState:
     """Mutable per-connection state shared between the WebSocket loop and Live ADK tools."""
@@ -122,6 +178,10 @@ class LiveSessionState:
     sor_benchmarks: list[dict[str, Any]] = field(default_factory=list)
     created_audit_id: str | None = None
     analysis_mode: str = "live_gemini"
+    language: str = "en"
+    caretaker_token: str | None = None
+    caretaker_name: str | None = None
+    owner_id: str = "demo-owner"
     event_queue: asyncio.Queue[dict[str, Any]] = field(default_factory=asyncio.Queue)
 
     def emit_tool_event(self, tool: str, payload: dict[str, Any]) -> None:
@@ -453,10 +513,20 @@ def create_live_tools(state: LiveSessionState) -> dict[str, Callable[..., dict[s
         )
         audit_record["live_inspection_summary"] = summary.strip() or "Live guided inspection completed."
         audit_record["live_sor_benchmarks"] = list(state.sor_benchmarks)
+        audit_record["inspection_language"] = normalize_language(state.language)
+        if state.caretaker_name:
+            audit_record["caretaker_name"] = state.caretaker_name
 
-        saved = store.save_audit(audit_record)
+        saved = store.save_audit(audit_record, owner_id=state.owner_id)
         audit_id = saved["audit_id"]
         state.created_audit_id = audit_id
+
+        if state.caretaker_token:
+            store.complete_caretaker_invite(
+                token=state.caretaker_token,
+                audit_id=audit_id,
+                caretaker_name=state.caretaker_name or "",
+            )
 
         payload: dict[str, Any] = {
             "audit_id": audit_id,
@@ -491,7 +561,10 @@ def build_live_inspector_agent(
             "Calm, concise Hyderabad remote property inspector using Gemini Live audio/video "
             "with deterministic Telangana SoR 2026-27 benchmarking."
         ),
-        instruction=LIVE_INSPECTOR_SYSTEM_INSTRUCTION,
+        instruction=build_live_system_instruction(
+            language=state.language,
+            caretaker_name=state.caretaker_name,
+        ),
         tools=list(resolved_tools.values()),
     )
 

@@ -373,3 +373,27 @@ export interface LiveCaptionEntry {
   text: string;
   finished: boolean;
 }
+
+export interface OwnerProfile {
+  owner_id: string;
+  name: string;
+  email: string;
+  is_demo: boolean;
+}
+
+export interface CaretakerInvite {
+  token: string;
+  property_id: string;
+  property_name: string;
+  city?: string;
+  zone?: string;
+  rooms?: string[];
+  note?: string | null;
+  caretaker_name?: string | null;
+  walkthrough_url?: string;
+  created_at?: string;
+  expires_at?: string | null;
+  owner_name?: string | null;
+}
+
+export type LiveLanguage = "en" | "te" | "hi" | "hinglish";

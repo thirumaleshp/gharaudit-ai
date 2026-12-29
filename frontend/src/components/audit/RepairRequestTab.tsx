@@ -86,6 +86,14 @@ export default function RepairRequestTab({ audit }: { audit: AuditDetail }) {
       l.pricing_status !== "within_reference_range" || !l.evidence_supported
   );
 
+  const draftText = channel === "whatsapp" ? whatsappText : emailBody;
+  const whatsappHref = `https://wa.me/?text=${encodeURIComponent(
+    whatsappText || draftText
+  )}`;
+  const mailtoHref = `mailto:?subject=${encodeURIComponent(
+    emailSubject
+  )}&body=${encodeURIComponent(emailBody)}`;
+
   return (
     <div className="space-y-5">
       {/* Audit Summary Ledger */}
@@ -128,44 +136,34 @@ export default function RepairRequestTab({ audit }: { audit: AuditDetail }) {
               Contractor clarification draft
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Edit the draft below before copying to WhatsApp or email.
+              Edit the message below, then send directly on WhatsApp or open in
+              your email app.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Format Switcher */}
-            <div className="inline-flex rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] p-1">
-              <button
-                type="button"
-                onClick={() => setChannel("whatsapp")}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium min-h-[38px] transition-colors ${
-                  channel === "whatsapp"
-                    ? "bg-[#143A2E] text-white"
-                    : "text-slate-700 hover:text-[#143A2E]"
-                }`}
-              >
-                WhatsApp
-              </button>
-              <button
-                type="button"
-                onClick={() => setChannel("email")}
-                className={`rounded-lg px-3.5 py-1.5 text-xs font-medium min-h-[38px] transition-colors ${
-                  channel === "email"
-                    ? "bg-[#143A2E] text-white"
-                    : "text-slate-700 hover:text-[#143A2E]"
-                }`}
-              >
-                Email
-              </button>
-            </div>
-
+          {/* Format Switcher */}
+          <div className="inline-flex rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] p-1 self-start">
             <button
               type="button"
-              disabled={regenerating}
-              onClick={() => void handleRegenerate()}
-              className="rounded-xl border border-[#143A2E] bg-white px-3.5 py-2 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 disabled:opacity-50 min-h-[44px]"
+              onClick={() => setChannel("whatsapp")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium min-h-[44px] transition-colors ${
+                channel === "whatsapp"
+                  ? "bg-[#143A2E] text-white"
+                  : "text-slate-700 hover:text-[#143A2E]"
+              }`}
             >
-              {regenerating ? "Regenerating..." : "Regenerate draft"}
+              WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={() => setChannel("email")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium min-h-[44px] transition-colors ${
+                channel === "email"
+                  ? "bg-[#143A2E] text-white"
+                  : "text-slate-700 hover:text-[#143A2E]"
+              }`}
+            >
+              Email
             </button>
           </div>
         </div>
@@ -224,20 +222,69 @@ export default function RepairRequestTab({ audit }: { audit: AuditDetail }) {
         )}
 
         <div className="space-y-2.5 pt-1">
-          <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="flex flex-col sm:flex-row flex-wrap gap-2.5">
+            {channel === "email" && (
+              <a
+                href={mailtoHref}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#143A2E] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0F2D24] transition-colors min-h-[44px]"
+              >
+                <svg
+                  className="h-4 w-4 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect width="20" height="16" x="2" y="4" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                </svg>
+                <span>Open in Email</span>
+              </a>
+            )}
+
+            <a
+              href={whatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition-colors min-h-[44px] ${
+                channel === "whatsapp"
+                  ? "bg-[#143A2E] text-white hover:bg-[#0F2D24]"
+                  : "border border-[#143A2E] bg-white text-[#143A2E] hover:bg-[#F7F7F4]"
+              }`}
+            >
+              <svg
+                className="h-4 w-4 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+              </svg>
+              <span>Send on WhatsApp</span>
+            </a>
+
             <button
               type="button"
-              onClick={() => void handleCopy("whatsapp")}
-              className="flex-1 inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-3 text-sm font-semibold text-white hover:bg-[#0F2D24] min-h-[44px]"
+              onClick={() => void handleCopy(channel)}
+              className="inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-white px-4 py-3 text-sm font-semibold text-[#143A2E] hover:bg-[#F7F7F4] transition-colors min-h-[44px]"
             >
-              Copy for WhatsApp
+              Copy Draft
             </button>
+
             <button
               type="button"
-              onClick={() => void handleCopy("email")}
-              className="flex-1 inline-flex items-center justify-center rounded-xl border border-[#143A2E] bg-white px-4 py-3 text-sm font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[44px]"
+              disabled={regenerating}
+              onClick={() => void handleRegenerate()}
+              className="inline-flex items-center justify-center rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-4 py-3 text-sm font-semibold text-[#18231F] hover:border-[#143A2E] hover:text-[#143A2E] disabled:opacity-50 transition-colors min-h-[44px]"
             >
-              Copy for email
+              {regenerating ? "Regenerating..." : "Regenerate"}
             </button>
           </div>
           <p className="text-xs text-slate-600">

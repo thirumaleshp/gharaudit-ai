@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import AuthBar from "@/components/AuthBar";
 
 interface NavItem {
   href: string;
@@ -126,6 +127,45 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
+  const isCaretakerWalkthrough = pathname.startsWith("/walkthrough/");
+
+  if (isCaretakerWalkthrough) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-hidden">
+        <header className="sticky top-0 z-40 bg-[#143A2E] text-white border-b border-[#0E2B22]">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 border border-white/15">
+                <svg
+                  className="h-4 w-4 text-white"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.9}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 10.5L12 3l9 7.5" />
+                  <path d="M5 9.5V19a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+                  <path d="M9.5 14.5L11.2 16.2L14.8 12.5" />
+                </svg>
+              </span>
+              <span className="text-sm font-semibold tracking-normal truncate">
+                GharAudit AI
+              </span>
+            </div>
+            <span className="rounded-full bg-white/10 border border-white/20 px-3 py-1 text-xs font-medium text-emerald-100 whitespace-nowrap">
+              Remote Caretaker Walkthrough
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 w-full mx-auto max-w-5xl px-4 pt-5 pb-12 sm:px-6">
+          {children}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-hidden">
@@ -180,20 +220,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
             })}
           </nav>
 
-          {/* Quick Live & Demo Audit Shortcuts */}
+          {/* Quick Live, Demo Audit & Owner Workspace */}
           <div className="flex items-center gap-2">
             <Link
               href="/live"
-              className="inline-flex items-center justify-center rounded-lg bg-emerald-500/20 px-3 py-2 text-sm font-semibold tracking-normal text-white border border-emerald-300/35 hover:bg-emerald-500/30 transition-colors min-h-[44px] whitespace-nowrap"
+              className="hidden sm:inline-flex items-center justify-center rounded-lg bg-emerald-500/20 px-3 py-2 text-sm font-semibold tracking-normal text-white border border-emerald-300/35 hover:bg-emerald-500/30 transition-colors min-h-[44px] whitespace-nowrap"
             >
               Live inspect
             </Link>
             <Link
               href="/audits/hyd-001"
-              className="hidden lg:inline-flex items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm font-medium tracking-normal text-white border border-white/20 hover:bg-white/20 transition-colors min-h-[44px] whitespace-nowrap"
+              className="hidden xl:inline-flex items-center justify-center rounded-lg bg-white/10 px-3 py-2 text-sm font-medium tracking-normal text-white border border-white/20 hover:bg-white/20 transition-colors min-h-[44px] whitespace-nowrap"
             >
               Open HYD-001 audit
             </Link>
+            <AuthBar />
           </div>
         </div>
       </header>

@@ -42,3 +42,9 @@
 - **Frontend Build:** `npm.cmd run build` -> **Compiled successfully, 8/8 static pages (`/live` 10.9 kB), 0 errors**
 - **GitHub & Cloud Run Readiness:** Added `README.md`, verified same-origin `wss://` + `NEXT_PUBLIC_WS_BASE_URL` support in `LiveInspectorStudio.tsx`, neutralized user-facing variance copy, confirmed `git ls-files .env` is empty, and pushed to `https://github.com/thirumaleshp/gharaudit-ai`.
 - **Cloud Run Production Deploy (`asia-south1`):** Deployed revision `gharaudit-ai-00002-5dh` to `https://gharaudit-ai-924559218781.asia-south1.run.app` (`2Gi` RAM, `2 vCPU`, `--cpu-boost`, `--no-cpu-throttling`, `--max-instances 1`, `--session-affinity`, `--timeout 3600`). Verified `200 OK` on `/api/health` (`gemini_configured: true`, `live.model: "gemini-4-live"`), `/`, `/live`, `/audits/hyd-001`, `/api/v1/audits/hyd-001`, `/manifest.json`, `/sw.js`, and `/worklets/*`.
+- **v2 Hackathon & Pitch Upgrade (2026-12-29):** Built and verified all 5 pillars (`52/52` pytest passing, Next.js build `3.1s` with `/walkthrough/[token]`):
+  1. Direct Test Login (`POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `X-Owner-Id` workspace isolation + 1-click Demo Owner).
+  2. Tokenized Remote Caretaker Link (`/walkthrough/[token]`) with login-free caretaker sandbox & **Invite Caretaker** WhatsApp share.
+  3. Multilingual Live Inspector (`English` / `తెలుగు` / `हिन्दी` / `Hinglish`) saving structured findings in clean English.
+  4. Server-generated ReportLab PDF Audit Report (`GET /api/v1/audits/{id}/report.pdf`) + 1-tap `wa.me` WhatsApp & `mailto:` share.
+  5. Interactive Before/After split slider & clickable numbered defect pins on Visual Comparison.
