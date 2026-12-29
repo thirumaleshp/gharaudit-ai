@@ -110,9 +110,19 @@ class AuditStore:
         seeded_audit["owner_id"] = "demo-owner"
         self._audits["hyd-001"] = seeded_audit
 
-    def _build_property_summary(self, prop: dict[str, Any]) -> dict[str, Any]:
+    def _build_property_summary(
+        self,
+        prop: dict[str, Any],
+        owner_id: str = "demo-owner",
+    ) -> dict[str, Any]:
         prop_id = prop["property_id"]
-        prop_audits = [a for a in self._audits.values() if a["property_id"] == prop_id]
+        resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
+        prop_audits = [
+            a
+            for a in self._audits.values()
+            if a["property_id"] == prop_id
+            and (a["audit_id"] == "hyd-001" or a.get("owner_id", "demo-owner") == resolved_owner)
+        ]
         prop_audits.sort(key=lambda a: a.get("created_at", ""), reverse=True)
         latest = prop_audits[0] if prop_audits else None
 
@@ -157,7 +167,7 @@ class AuditStore:
     def list_properties(self, owner_id: str = "demo-owner") -> list[dict[str, Any]]:
         resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
         return [
-            self._build_property_summary(p)
+            self._build_property_summary(p, owner_id=resolved_owner)
             for p in self._properties.values()
             if p["property_id"] == "HYD-001"
             or p.get("owner_id", "demo-owner") == resolved_owner
@@ -202,17 +212,23 @@ class AuditStore:
             ],
         }
         self._properties[prop_id] = prop
-        return self._build_property_summary(prop)
+        return self._build_property_summary(prop, owner_id=resolved_owner)
 
-    def get_property(self, property_id: str) -> dict[str, Any] | None:
+    def get_property(
+        self,
+        property_id: str,
+        owner_id: str = "demo-owner",
+    ) -> dict[str, Any] | None:
         prop = self._properties.get(property_id)
         if not prop:
             return None
-        summary = self._build_property_summary(prop)
+        resolved_owner = (owner_id or "demo-owner").strip() or "demo-owner"
+        summary = self._build_property_summary(prop, owner_id=resolved_owner)
         prop_audits = [
             self._build_audit_summary(a)
             for a in self._audits.values()
             if a["property_id"] == property_id
+            and (a["audit_id"] == "hyd-001" or a.get("owner_id", "demo-owner") == resolved_owner)
         ]
         prop_audits.sort(key=lambda a: a.get("created_at", ""), reverse=True)
         return {

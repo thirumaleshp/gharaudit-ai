@@ -164,7 +164,7 @@ export default function PricingAuditTab({ audit }: { audit: AuditDetail }) {
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="rounded-xl border border-[#E2E5DF] bg-white p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-600">Quoted total</p>
-          <p className="mt-1.5 text-xl sm:text-2xl font-semibold text-[#143A2E] tabular-nums">
+          <p className="mt-1.5 text-lg sm:text-2xl break-words font-semibold text-[#143A2E] tabular-nums">
             {formatINR(audit.summary.quoted_total)}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
@@ -176,7 +176,7 @@ export default function PricingAuditTab({ audit }: { audit: AuditDetail }) {
           <p className="text-xs font-medium text-slate-600">
             Verified SoR reference
           </p>
-          <p className="mt-1.5 text-xl sm:text-2xl font-semibold text-[#18231F] tabular-nums">
+          <p className="mt-1.5 text-lg sm:text-2xl break-words font-semibold text-[#18231F] tabular-nums">
             {formatINR(audit.summary.verified_reference_total)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
@@ -186,7 +186,7 @@ export default function PricingAuditTab({ audit }: { audit: AuditDetail }) {
 
         <div className="rounded-xl border border-[#E2E5DF] bg-white p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-600">Flagged amount</p>
-          <p className="mt-1.5 text-xl sm:text-2xl font-semibold text-rose-700 tabular-nums">
+          <p className="mt-1.5 text-lg sm:text-2xl break-words font-semibold text-rose-700 tabular-nums">
             {formatINR(audit.summary.flagged_amount)}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">

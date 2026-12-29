@@ -414,6 +414,10 @@ export default function LiveInspectorStudio({
           const p = msg.payload ?? {};
 
           if (msg.tool === "capture_evidence_frame") {
+            if (p.status === "no_frame") {
+              setErrorMessage(asString(p.error, "No camera frame available yet."));
+              return;
+            }
             const sharpnessOk = asBoolean(
               p.sharpness_ok ?? p.image_quality_ok ?? (p.is_blurry === undefined ? true : !p.is_blurry),
               true
@@ -450,6 +454,9 @@ export default function LiveInspectorStudio({
             };
             setEvidenceItems((prev) => [item, ...prev]);
           } else if (msg.tool === "lookup_live_sor_benchmark") {
+            if (p.status && p.status !== "ok") {
+              return;
+            }
             const bench: LiveSoRBenchmark = {
               id: `${asString(p.item_code ?? p.sor_item_code, "SOR")}-${Date.now()}`,
               item_code: asString(p.item_code ?? p.sor_item_code, "TS-SoR"),
@@ -464,7 +471,8 @@ export default function LiveInspectorStudio({
               band_high: (p.band_high ?? p.high ?? p.reference_high ?? 0) as
                 | string
                 | number,
-              effective_rate: (p.effective_rate ??
+              effective_rate: (p.effective_unit_rate ??
+                p.effective_rate ??
                 p.effective_sor_unit_rate ??
                 null) as string | number | null,
               zone: asString(p.zone, "GHMC"),
@@ -475,12 +483,16 @@ export default function LiveInspectorStudio({
             };
             setSorBenchmarks((prev) => [bench, ...prev]);
           } else if (msg.tool === "get_baseline_context") {
-            const summary = asString(p.summary ?? p.message ?? p.baseline_note);
+            const summary = asString(
+              p.baseline_summary ?? p.summary ?? p.message ?? p.baseline_note
+            );
             if (summary) setBaselineHint(summary);
           } else if (msg.tool === "finalize_live_inspection") {
             if (caretakerMode) {
               const reportedFrames =
-                typeof p.frames_captured === "number"
+                typeof p.captured_count === "number"
+                  ? p.captured_count
+                  : typeof p.frames_captured === "number"
                   ? p.frames_captured
                   : typeof p.evidence_count === "number"
                   ? p.evidence_count
@@ -514,6 +526,7 @@ export default function LiveInspectorStudio({
   );
 
   const startSession = async (mode: FeedMode) => {
+    await cleanupSession();
     setErrorMessage(null);
     setFeedMode(mode);
     feedModeRef.current = mode;
@@ -935,7 +948,7 @@ export default function LiveInspectorStudio({
                   onChange={(e) => setCaretakerName(e.target.value)}
                   disabled={phase === "connecting"}
                   placeholder="e.g., Ramesh (Caretaker)"
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
             ) : (
@@ -951,7 +964,7 @@ export default function LiveInspectorStudio({
                     type="button"
                     disabled={phase === "connecting"}
                     onClick={() => setShowAddProperty((v) => !v)}
-                    className="text-xs font-semibold text-[#143A2E] hover:underline"
+                    className="inline-flex items-center text-xs font-semibold text-[#143A2E] hover:underline min-h-[44px] px-1"
                   >
                     {showAddProperty ? "Cancel" : "+ Add property"}
                   </button>
@@ -970,7 +983,7 @@ export default function LiveInspectorStudio({
                     }
                   }}
                   disabled={phase === "connecting"}
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 >
                   {properties.length === 0 ? (
                     <option value="HYD-001">
@@ -999,7 +1012,7 @@ export default function LiveInspectorStudio({
                   type="button"
                   disabled={phase === "connecting"}
                   onClick={() => setShowAddRoom((v) => !v)}
-                  className="text-xs font-semibold text-[#143A2E] hover:underline"
+                  className="inline-flex items-center text-xs font-semibold text-[#143A2E] hover:underline min-h-[44px] px-1"
                 >
                   {showAddRoom ? "Cancel" : "+ Add room"}
                 </button>
@@ -1009,7 +1022,7 @@ export default function LiveInspectorStudio({
                 value={room}
                 onChange={(e) => setRoom(e.target.value)}
                 disabled={phase === "connecting"}
-                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
               >
                 {availableRooms.map((r) => (
                   <option key={r} value={r}>
@@ -1030,13 +1043,13 @@ export default function LiveInspectorStudio({
                       }
                     }}
                     placeholder="e.g. Balcony, Pooja Room"
-                    className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                    className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   />
                   <button
                     type="button"
                     onClick={handleAddCustomRoom}
                     disabled={!newRoomInput.trim()}
-                    className="rounded-xl bg-[#143A2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[40px] shrink-0"
+                    className="rounded-xl bg-[#143A2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[44px] shrink-0"
                   >
                     Add
                   </button>
@@ -1060,7 +1073,7 @@ export default function LiveInspectorStudio({
                   onChange={(e) => setNewPropName(e.target.value)}
                   placeholder="Property name (e.g. Jubilee Hills 3BHK)"
                   required
-                  className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                  className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -1068,14 +1081,14 @@ export default function LiveInspectorStudio({
                     value={newPropCity}
                     onChange={(e) => setNewPropCity(e.target.value)}
                     placeholder="City"
-                    className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                    className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   />
                   <select
                     value={newPropZone}
                     onChange={(e) =>
                       setNewPropZone(e.target.value as "GHMC" | "Non-GHMC")
                     }
-                    className="rounded-xl border border-[#E2E5DF] bg-white px-2.5 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                    className="rounded-xl border border-[#E2E5DF] bg-white px-2.5 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   >
                     <option value="GHMC">GHMC</option>
                     <option value="Non-GHMC">Non-GHMC</option>
@@ -1087,20 +1100,20 @@ export default function LiveInspectorStudio({
                 value={newPropRooms}
                 onChange={(e) => setNewPropRooms(e.target.value)}
                 placeholder="Rooms (comma-separated, e.g. Hall, Balcony, Pooja Room)"
-                className="w-full rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAddProperty(false)}
-                  className="rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 min-h-[38px]"
+                  className="rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 min-h-[44px]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creatingProp}
-                  className="rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-60 min-h-[38px]"
+                  className="rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-60 min-h-[44px]"
                 >
                   {creatingProp ? "Saving..." : "Save property"}
                 </button>
@@ -1181,7 +1194,7 @@ export default function LiveInspectorStudio({
             id="active-room-select"
             value={room}
             onChange={(e) => setRoom(e.target.value)}
-            className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-medium text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[36px]"
+            className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-base sm:text-sm font-medium text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
           >
             {availableRooms.map((r) => (
               <option key={r} value={r}>
@@ -1192,7 +1205,7 @@ export default function LiveInspectorStudio({
           <button
             type="button"
             onClick={() => setShowAddRoom((v) => !v)}
-            className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-[#F7F7F4] min-h-[36px]"
+            className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-[#F7F7F4] min-h-[44px]"
           >
             + Room
           </button>
@@ -1212,13 +1225,13 @@ export default function LiveInspectorStudio({
               }
             }}
             placeholder="Add custom room (e.g. Balcony, Pooja Room, Terrace)"
-            className="flex-1 min-w-0 rounded-lg border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-1.5 text-xs focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[38px]"
+            className="flex-1 min-w-0 rounded-lg border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-1.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
           />
           <button
             type="button"
             onClick={handleAddCustomRoom}
             disabled={!newRoomInput.trim()}
-            className="rounded-lg bg-[#143A2E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[38px] shrink-0"
+            className="rounded-lg bg-[#143A2E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[44px] shrink-0"
           >
             Add
           </button>
@@ -1387,7 +1400,7 @@ export default function LiveInspectorStudio({
             <button
               type="button"
               onClick={() => void handleEndSession()}
-              className="col-span-2 sm:col-span-4 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 transition-colors min-h-[40px]"
+              className="col-span-2 sm:col-span-4 inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100 transition-colors min-h-[44px]"
             >
               End session
             </button>
@@ -1404,7 +1417,7 @@ export default function LiveInspectorStudio({
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
               placeholder="Ask inspector or check a rate..."
-              className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2.5 text-sm text-[#18231F] placeholder:text-slate-400 focus:border-[#143A2E] focus:outline-none min-h-[44px]"
+              className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#18231F] placeholder:text-slate-400 focus:border-[#143A2E] focus:outline-none min-h-[44px]"
             />
             <button
               type="submit"

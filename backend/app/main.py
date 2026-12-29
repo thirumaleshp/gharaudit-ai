@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import logging
 import os
 import uuid
@@ -105,6 +106,8 @@ class RunAuditRequest(BaseModel):
     inspection_findings: list[dict[str, Any]] | None = None
     quotation: dict[str, Any]
     media: dict[str, Any] | None = None
+    baseline_image_url: str | None = None
+    current_image_url: str | None = None
     analysis_mode: str = Field(default="synthetic_replay")
     owner_name: str = Field(default="Property Owner")
     contractor_name: str | None = None
@@ -143,6 +146,32 @@ def _parse_bool(val: Any) -> bool:
     if isinstance(val, bool):
         return val
     return str(val or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _assert_owner(
+    resource_owner_id: str | None,
+    request: Request,
+    *,
+    allow_demo_read: bool = False,
+    resource_id: str = "",
+    allow_query_owner_fallback: bool = False,
+) -> str:
+    """Enforce owner workspace isolation, allowing HYD-001/hyd-001 demo reads when permitted."""
+    req_owner_id = get_owner_id(request)
+    if allow_query_owner_fallback and not (request.headers.get("X-Owner-Id") or "").strip():
+        qp_owner = (request.query_params.get("owner_id") or "").strip()
+        if qp_owner:
+            req_owner_id = qp_owner
+
+    normalized_resource_owner = (resource_owner_id or "demo-owner").strip() or "demo-owner"
+    if normalized_resource_owner == req_owner_id:
+        return req_owner_id
+    if allow_demo_read and resource_id in {"HYD-001", "hyd-001"}:
+        return req_owner_id
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access denied: this resource belongs to another owner.",
+    )
 
 
 def _enforce_content_length_limit(request: Request) -> None:
@@ -476,11 +505,18 @@ def create_property(payload: CreatePropertyRequest, request: Request) -> dict[st
 
 
 @app.get("/api/v1/properties/{property_id}")
-def get_property_detail(property_id: str) -> dict[str, Any]:
+def get_property_detail(property_id: str, request: Request) -> dict[str, Any]:
     """Return full property detail including chronological timeline and audits."""
-    prop = store.get_property(property_id)
+    owner_id = get_owner_id(request)
+    prop = store.get_property(property_id, owner_id=owner_id)
     if not prop:
         raise HTTPException(status_code=404, detail=f"Property '{property_id}' not found.")
+    _assert_owner(
+        prop.get("owner_id"),
+        request,
+        allow_demo_read=True,
+        resource_id=property_id,
+    )
     return prop
 
 
@@ -494,10 +530,16 @@ def create_caretaker_invite_endpoint(
     payload: CaretakerInviteRequest | None = None,
 ) -> dict[str, Any]:
     """Create a shareable caretaker walkthrough invite token for a property."""
-    prop = store.get_property(property_id)
+    owner_id = get_owner_id(request)
+    prop = store.get_property(property_id, owner_id=owner_id)
     if not prop:
         raise HTTPException(status_code=404, detail=f"Property '{property_id}' not found.")
-    owner_id = get_owner_id(request)
+    _assert_owner(
+        prop.get("owner_id"),
+        request,
+        allow_demo_read=True,
+        resource_id=property_id,
+    )
     note = payload.note if payload else ""
     invite = store.create_caretaker_invite(
         property_id=property_id,
@@ -535,20 +577,33 @@ def list_audits(request: Request) -> dict[str, Any]:
 
 
 @app.get("/api/v1/audits/{audit_id}")
-def get_audit_detail(audit_id: str) -> dict[str, Any]:
+def get_audit_detail(audit_id: str, request: Request) -> dict[str, Any]:
     """Return complete audit detail including inspection findings, quotation, tool trace, and drafts."""
     audit = store.get_audit(audit_id)
     if not audit:
         raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    _assert_owner(
+        audit.get("owner_id"),
+        request,
+        allow_demo_read=True,
+        resource_id=audit_id,
+    )
     return audit
 
 
 @app.get("/api/v1/audits/{audit_id}/report.pdf")
-def download_audit_report_pdf(audit_id: str) -> Response:
+def download_audit_report_pdf(audit_id: str, request: Request) -> Response:
     """Generate and return a branded ReportLab PDF audit report."""
     audit = store.get_audit(audit_id)
     if not audit:
         raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    _assert_owner(
+        audit.get("owner_id"),
+        request,
+        allow_demo_read=True,
+        resource_id=audit_id,
+        allow_query_owner_fallback=True,
+    )
     pdf_bytes = generate_audit_pdf(audit)
     return Response(
         content=pdf_bytes,
@@ -716,6 +771,7 @@ async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
         use_live_gemini=use_live_gemini,
     )
     return {
+        "quotation": extracted,
         "extracted_quotation": extracted,
         **extracted,
     }
@@ -725,13 +781,19 @@ async def extract_quotation_endpoint(request: Request) -> dict[str, Any]:
 def run_audit_endpoint(payload: RunAuditRequest, request: Request) -> dict[str, Any]:
     """Run deterministic Python audit + evidence matching + ADK tool trace and save to store."""
     owner_id = get_owner_id(request)
-    prop = store.get_property(payload.property_id)
+    prop = store.get_property(payload.property_id, owner_id=owner_id)
     property_name = (
         payload.property_name
         or (prop["name"] if prop else f"Property {payload.property_id}")
     )
     city = payload.city or (prop["city"] if prop else "Hyderabad")
     zone = payload.zone or (prop["zone"] if prop else "GHMC")
+
+    media = dict(payload.media) if isinstance(payload.media, dict) else {}
+    if payload.baseline_image_url and not media.get("baseline_wall_url"):
+        media["baseline_wall_url"] = payload.baseline_image_url
+    if payload.current_image_url and not media.get("current_wall_url"):
+        media["current_wall_url"] = payload.current_image_url
 
     audit_record = run_full_audit_pipeline(
         property_id=payload.property_id,
@@ -740,7 +802,7 @@ def run_audit_endpoint(payload: RunAuditRequest, request: Request) -> dict[str, 
         zone=zone,
         inspection_findings=payload.inspection_findings,
         quotation_data=payload.quotation,
-        media=payload.media,
+        media=media or None,
         is_synthetic_demo=bool(prop.get("is_synthetic_demo", False)) if prop else False,
         analysis_mode=payload.analysis_mode,
         contractor_name=payload.contractor_name,
@@ -751,8 +813,21 @@ def run_audit_endpoint(payload: RunAuditRequest, request: Request) -> dict[str, 
 
 
 @app.put("/api/v1/audits/{audit_id}/quotation")
-def update_audit_quotation(audit_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def update_audit_quotation(
+    audit_id: str,
+    payload: dict[str, Any],
+    request: Request,
+) -> dict[str, Any]:
     """Owner edit checkpoint: re-run deterministic Python audit with edited quotation lines."""
+    existing = store.get_audit(audit_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    _assert_owner(
+        existing.get("owner_id"),
+        request,
+        allow_demo_read=False,
+        resource_id=audit_id,
+    )
     quotation_payload = payload.get("quotation") if isinstance(payload.get("quotation"), dict) else payload
     updated = store.reaudit_with_edits(audit_id=audit_id, quotation_payload=quotation_payload)
     if not updated:
@@ -764,11 +839,18 @@ def update_audit_quotation(audit_id: str, payload: dict[str, Any]) -> dict[str, 
 def regenerate_repair_request(
     audit_id: str,
     payload: RepairRequestDraftPayload,
+    request: Request,
 ) -> dict[str, Any]:
     """Regenerate a polite, evidence-grounded clarification request for WhatsApp or Email."""
     audit = store.get_audit(audit_id)
     if not audit:
         raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
+    _assert_owner(
+        audit.get("owner_id"),
+        request,
+        allow_demo_read=False,
+        resource_id=audit_id,
+    )
 
     contractor_name = (
         payload.contractor_name
@@ -802,9 +884,14 @@ def regenerate_repair_request(
 
 def _decode_b64_payload(raw_b64: str) -> bytes:
     cleaned = (raw_b64 or "").strip()
+    if not cleaned:
+        return b""
     if "," in cleaned and cleaned.lower().startswith("data:"):
         cleaned = cleaned.split(",", 1)[1]
-    return base64.b64decode(cleaned)
+    try:
+        return base64.b64decode(cleaned)
+    except (ValueError, binascii.Error):
+        return b""
 
 
 @app.websocket("/api/v1/live/inspect/{property_id}")
@@ -825,9 +912,20 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
 
     if raw_token:
         invite = store.get_caretaker_invite(raw_token)
-        if invite:
-            owner_id = invite["owner_id"]
-            resolved_token = raw_token
+        if (
+            not invite
+            or invite.get("status") != "pending"
+            or invite.get("property_id") != property_id
+        ):
+            await websocket.close(code=4403)
+            return
+        owner_id = invite["owner_id"]
+        resolved_token = raw_token
+    else:
+        prop = store.get_property(property_id, owner_id=owner_id)
+        if not prop or (property_id != "HYD-001" and prop.get("owner_id") != owner_id):
+            await websocket.close(code=4403)
+            return
 
     state = LiveSessionState(
         session_id=session_id,
@@ -873,8 +971,15 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                 if msg_type == "video":
                     data_b64 = msg.get("data")
                     if isinstance(data_b64, str) and data_b64:
-                        state.latest_frame_bytes = _decode_b64_payload(data_b64)
+                        raw = _decode_b64_payload(data_b64)
+                        if raw:
+                            state.latest_frame_bytes = raw
                 elif msg_type == "capture_manual":
+                    data_b64 = msg.get("data")
+                    if isinstance(data_b64, str) and data_b64:
+                        raw = _decode_b64_payload(data_b64)
+                        if raw:
+                            state.latest_frame_bytes = raw
                     room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
                     note = str(
                         msg.get("note")
@@ -894,6 +999,8 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                                 "payload": res,
                             }
                         )
+                elif msg_type == "new_issue":
+                    state.latest_frame_bytes = None
                 elif msg_type == "finalize":
                     summary = str(
                         msg.get("summary") or "Live guided inspection completed."
@@ -953,17 +1060,19 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                 data_b64 = msg.get("data")
                 if isinstance(data_b64, str) and data_b64:
                     raw = _decode_b64_payload(data_b64)
-                    live_request_queue.send_realtime(
-                        types.Blob(mime_type="audio/pcm;rate=16000", data=raw)
-                    )
+                    if raw:
+                        live_request_queue.send_realtime(
+                            types.Blob(mime_type="audio/pcm;rate=16000", data=raw)
+                        )
             elif msg_type == "video":
                 data_b64 = msg.get("data")
                 if isinstance(data_b64, str) and data_b64:
                     raw = _decode_b64_payload(data_b64)
-                    state.latest_frame_bytes = raw
-                    live_request_queue.send_realtime(
-                        types.Blob(mime_type="image/jpeg", data=raw)
-                    )
+                    if raw:
+                        state.latest_frame_bytes = raw
+                        live_request_queue.send_realtime(
+                            types.Blob(mime_type="image/jpeg", data=raw)
+                        )
             elif msg_type == "text":
                 text_val = str(msg.get("text") or "").strip()
                 if text_val:
@@ -977,10 +1086,11 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                 data_b64 = msg.get("data")
                 if isinstance(data_b64, str) and data_b64:
                     raw = _decode_b64_payload(data_b64)
-                    state.latest_frame_bytes = raw
-                    live_request_queue.send_realtime(
-                        types.Blob(mime_type="image/jpeg", data=raw)
-                    )
+                    if raw:
+                        state.latest_frame_bytes = raw
+                        live_request_queue.send_realtime(
+                            types.Blob(mime_type="image/jpeg", data=raw)
+                        )
                 room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
                 note = str(
                     msg.get("note")
@@ -1016,6 +1126,7 @@ async def live_inspect_websocket(websocket: WebSocket, property_id: str) -> None
                         )
                     )
             elif msg_type == "new_issue":
+                state.latest_frame_bytes = None
                 room_name = str(msg.get("room_name") or msg.get("room") or "Master Bedroom")
                 issue_num = len(state.captured_frames) + 1
                 live_request_queue.send_content(

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { getStoredOwner } from "@/lib/auth";
 import type {
   DemoAuditResponse,
   HealthResponse,
@@ -211,7 +212,7 @@ export default function AuditDashboard() {
             <div className="flex flex-wrap items-center gap-2 self-start">
               {audit && (
                 <a
-                  href={`/api/v1/audits/${encodeURIComponent(reportAuditId)}/report.pdf`}
+                  href={`/api/v1/audits/${encodeURIComponent(reportAuditId)}/report.pdf?owner_id=${encodeURIComponent(getStoredOwner().owner_id)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 rounded-xl bg-[#F7F7F4] px-4 py-2.5 text-xs font-semibold text-[#143A2E] border border-[#E2E5DF] hover:bg-white transition-colors min-h-[44px]"

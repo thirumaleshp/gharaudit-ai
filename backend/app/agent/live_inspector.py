@@ -487,17 +487,32 @@ def create_live_tools(state: LiveSessionState) -> dict[str, Callable[..., dict[s
                 }
             ]
 
-        latest_frame_url = (
-            state.captured_frames[-1]["image_url"]
-            if state.captured_frames
-            else "/api/media/demo/hyd001_current_wall.png"
-        )
-        media: dict[str, Any] = {
-            "baseline_wall_url": "/api/media/demo/hyd001_baseline_wall.png",
-            "current_wall_url": latest_frame_url,
-            "live_captured_frames": list(state.captured_frames),
-            "quotation_pdf_url": "/api/media/demo/hyd001_contractor_quote_30000.pdf",
-        }
+        if target_id == "HYD-001":
+            latest_frame_url = (
+                state.captured_frames[-1]["image_url"]
+                if state.captured_frames
+                else "/api/media/demo/hyd001_current_wall.png"
+            )
+            media: dict[str, Any] = {
+                "baseline_wall_url": "/api/media/demo/hyd001_baseline_wall.png",
+                "current_wall_url": latest_frame_url,
+                "live_captured_frames": list(state.captured_frames),
+                "quotation_pdf_url": "/api/media/demo/hyd001_contractor_quote_30000.pdf",
+            }
+            quotation_data: dict[str, Any] | None = None
+        else:
+            media = {
+                "live_captured_frames": list(state.captured_frames),
+            }
+            if state.captured_frames:
+                media["current_wall_url"] = state.captured_frames[-1]["image_url"]
+            quotation_data = {
+                "quotation_id": f"LIVE-{state.session_id}",
+                "contractor_name": "Pending Contractor Quotation",
+                "lines": [],
+                "quoted_subtotal": "0.00",
+                "quoted_grand_total": "0.00",
+            }
 
         audit_record = run_full_audit_pipeline(
             property_id=target_id,
@@ -505,7 +520,7 @@ def create_live_tools(state: LiveSessionState) -> dict[str, Callable[..., dict[s
             city=city,
             zone=zone,
             inspection_findings=observations,
-            quotation_data=None,
+            quotation_data=quotation_data,
             media=media,
             is_synthetic_demo=bool(prop.get("is_synthetic_demo", False)) if prop else False,
             analysis_mode=state.analysis_mode,

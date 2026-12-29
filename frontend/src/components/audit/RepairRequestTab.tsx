@@ -3,53 +3,85 @@
 import { useEffect, useState } from "react";
 import { buildFallbackRepairDraft, regenerateRepairRequest } from "@/lib/api";
 import { formatINR } from "@/lib/format";
-import type { AuditDetail } from "@/types/audit";
+import type { AuditDetail, RepairRequestDraft } from "@/types/audit";
 
 type Channel = "whatsapp" | "email";
 
+type ExtendedRepairDraft = RepairRequestDraft & {
+  whatsapp?: string;
+  email?: string;
+  draft_text?: string;
+};
+
+function getWhatsappText(d: ExtendedRepairDraft): string {
+  return (
+    d.whatsapp_text ||
+    d.whatsapp ||
+    (d.channel === "whatsapp" ? d.draft_text : "") ||
+    d.body ||
+    ""
+  );
+}
+
+function getEmailBody(d: ExtendedRepairDraft): string {
+  return (
+    d.email_body ||
+    d.email ||
+    (d.channel === "email" ? d.draft_text : "") ||
+    d.body ||
+    ""
+  );
+}
+
 export default function RepairRequestTab({ audit }: { audit: AuditDetail }) {
-  const initialDraft =
-    audit.repair_request_draft ?? buildFallbackRepairDraft(audit);
+  const initialDraft = (audit.repair_request_draft ??
+    buildFallbackRepairDraft(audit)) as ExtendedRepairDraft;
 
   const [channel, setChannel] = useState<Channel>("whatsapp");
-  const [whatsappText, setWhatsappText] = useState(
-    initialDraft.whatsapp_text || initialDraft.body || ""
+  const [whatsappText, setWhatsappText] = useState(() =>
+    getWhatsappText(initialDraft)
   );
   const [emailSubject, setEmailSubject] = useState(
     initialDraft.email_subject ||
       initialDraft.subject ||
       `Clarification Requested: ${audit.property_name}`
   );
-  const [emailBody, setEmailBody] = useState(
-    initialDraft.email_body || initialDraft.body || ""
-  );
+  const [emailBody, setEmailBody] = useState(() => getEmailBody(initialDraft));
   const [regenerating, setRegenerating] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const d = audit.repair_request_draft ?? buildFallbackRepairDraft(audit);
-    setWhatsappText(d.whatsapp_text || d.body || "");
+    const d = (audit.repair_request_draft ??
+      buildFallbackRepairDraft(audit)) as ExtendedRepairDraft;
+    setWhatsappText(getWhatsappText(d));
     setEmailSubject(
       d.email_subject ||
         d.subject ||
         `Clarification Requested: ${audit.property_name}`
     );
-    setEmailBody(d.email_body || d.body || "");
+    setEmailBody(getEmailBody(d));
   }, [audit]);
 
   const handleRegenerate = async () => {
     setRegenerating(true);
     setError(null);
     try {
-      const draft = await regenerateRepairRequest(audit.audit_id, channel);
+      const res = (await regenerateRepairRequest(
+        audit.audit_id,
+        channel
+      )) as ExtendedRepairDraft;
+      const nextText =
+        res.draft_text || res.whatsapp_text || res.email_body || res.body || "";
       if (channel === "whatsapp") {
-        setWhatsappText(draft.whatsapp_text || draft.body || whatsappText);
+        setWhatsappText(
+          res.whatsapp_text || res.whatsapp || nextText || whatsappText
+        );
       } else {
-        if (draft.email_subject || draft.subject) {
-          setEmailSubject(draft.email_subject || draft.subject || emailSubject);
+        if (res.email_subject || res.subject) {
+          setEmailSubject(res.email_subject || res.subject || emailSubject);
         }
-        setEmailBody(draft.email_body || draft.body || emailBody);
+        setEmailBody(res.email_body || res.email || nextText || emailBody);
       }
     } catch (err) {
       setError(

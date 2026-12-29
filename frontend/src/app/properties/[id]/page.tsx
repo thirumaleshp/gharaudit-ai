@@ -232,7 +232,7 @@ export default function PropertyDetailPage() {
                               href={`/audits/${encodeURIComponent(
                                 event.audit_id
                               )}`}
-                              className="inline-flex items-center rounded-lg bg-[#143A2E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] min-h-[36px]"
+                              className="inline-flex items-center rounded-lg bg-[#143A2E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] min-h-[44px]"
                             >
                               View Audit {event.audit_id} →
                             </Link>
@@ -242,7 +242,7 @@ export default function PropertyDetailPage() {
                               href={event.media_url}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[36px]"
+                              className="inline-flex items-center rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[44px]"
                             >
                               View Artifact ↗
                             </a>
@@ -329,7 +329,7 @@ export default function PropertyDetailPage() {
               aria-labelledby="detail-invite-caretaker-title"
               className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4 backdrop-blur-xs"
             >
-              <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+              <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 shadow-xl max-h-[85dvh] overflow-y-auto space-y-4">
                 <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E5DF]">
                   <div>
                     <h2
@@ -395,7 +395,7 @@ export default function PropertyDetailPage() {
                         readOnly
                         value={inviteLink}
                         onFocus={(e) => e.currentTarget.select()}
-                        className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 font-mono text-xs text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
+                        className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 font-mono text-base sm:text-sm text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                       />
                     </div>
 

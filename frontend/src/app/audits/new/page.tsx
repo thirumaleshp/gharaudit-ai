@@ -311,7 +311,12 @@ function NewAuditWizardInner() {
         }
 
         const res = await extractQuotationFile(fd);
-        setQuotation(res.quotation);
+        const extracted =
+          res.quotation ??
+          (res as unknown as { extracted_quotation?: ExtractedQuotation })
+            .extracted_quotation ??
+          null;
+        setQuotation(extracted);
         setArithmeticPreview(res.arithmetic_preview ?? null);
       } catch (err) {
         setExtractError(
@@ -391,23 +396,35 @@ function NewAuditWizardInner() {
           : compareResult?.findings ?? [];
 
       const latestIssue = loggedIssues[loggedIssues.length - 1];
-      const result = await runDeterministicAudit({
+      const baselineUrl =
+        compareResult?.baseline_image_url ??
+        latestIssue?.compareResult.baseline_image_url ??
+        (baselinePreset
+          ? `/api/media/demo/${baselinePreset}.png`
+          : undefined);
+      const currentUrl =
+        compareResult?.current_image_url ??
+        latestIssue?.currentImageUrl ??
+        (currentPreset ? `/api/media/demo/${currentPreset}.png` : undefined);
+
+      const payload = {
         property_id: propertyId,
         room,
         zone: selectedProperty?.zone ?? "GHMC",
-        baseline_image_url:
-          compareResult?.baseline_image_url ??
-          latestIssue?.compareResult.baseline_image_url ??
-          (baselinePreset
-            ? `/api/media/demo/${baselinePreset}.png`
-            : undefined),
-        current_image_url:
-          compareResult?.current_image_url ??
-          latestIssue?.currentImageUrl ??
-          (currentPreset ? `/api/media/demo/${currentPreset}.png` : undefined),
+        baseline_image_url: baselineUrl,
+        current_image_url: currentUrl,
+        ...(baselineUrl || currentUrl
+          ? {
+              media: {
+                ...(baselineUrl ? { baseline_wall_url: baselineUrl } : {}),
+                ...(currentUrl ? { current_wall_url: currentUrl } : {}),
+              },
+            }
+          : {}),
         inspection_findings: combinedFindings,
         quotation,
-      });
+      };
+      const result = await runDeterministicAudit(payload);
       router.push(`/audits/${encodeURIComponent(result.audit_id)}`);
     } catch (err) {
       setRunError(
@@ -496,7 +513,7 @@ function NewAuditWizardInner() {
                     setPropFormError(null);
                     setShowAddProperty((v) => !v);
                   }}
-                  className="text-xs font-semibold text-[#143A2E] hover:underline"
+                  className="inline-flex items-center min-h-[44px] px-2 text-xs font-semibold text-[#143A2E] hover:underline"
                 >
                   {showAddProperty ? "Cancel" : "+ Add property"}
                 </button>
@@ -512,7 +529,7 @@ function NewAuditWizardInner() {
                     setRoom(found.rooms[0]);
                   }
                 }}
-                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
               >
                 {properties.length === 0 ? (
                   <option value="HYD-001">
@@ -539,7 +556,7 @@ function NewAuditWizardInner() {
                 <button
                   type="button"
                   onClick={() => setShowAddRoom((v) => !v)}
-                  className="text-xs font-semibold text-[#143A2E] hover:underline"
+                  className="inline-flex items-center min-h-[44px] px-2 text-xs font-semibold text-[#143A2E] hover:underline"
                 >
                   {showAddRoom ? "Cancel" : "+ Add room"}
                 </button>
@@ -548,7 +565,7 @@ function NewAuditWizardInner() {
                 id="wizard-room"
                 value={room}
                 onChange={(e) => setRoom(e.target.value)}
-                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
               >
                 {availableRooms.map((r) => (
                   <option key={r} value={r}>
@@ -569,13 +586,13 @@ function NewAuditWizardInner() {
                       }
                     }}
                     placeholder="e.g. Balcony, Pooja Room"
-                    className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                    className="flex-1 min-w-0 rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   />
                   <button
                     type="button"
                     onClick={handleAddCustomRoom}
                     disabled={!newRoomInput.trim()}
-                    className="rounded-xl bg-[#143A2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[40px] shrink-0"
+                    className="rounded-xl bg-[#143A2E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[44px] shrink-0"
                   >
                     Add
                   </button>
@@ -602,7 +619,7 @@ function NewAuditWizardInner() {
                   onChange={(e) => setNewPropName(e.target.value)}
                   placeholder="Property name (e.g. Gachibowli 3BHK)"
                   required
-                  className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                  className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -610,14 +627,14 @@ function NewAuditWizardInner() {
                     value={newPropCity}
                     onChange={(e) => setNewPropCity(e.target.value)}
                     placeholder="City"
-                    className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                    className="rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   />
                   <select
                     value={newPropZone}
                     onChange={(e) =>
                       setNewPropZone(e.target.value as "GHMC" | "Non-GHMC")
                     }
-                    className="rounded-xl border border-[#E2E5DF] bg-white px-2.5 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                    className="rounded-xl border border-[#E2E5DF] bg-white px-2.5 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   >
                     <option value="GHMC">GHMC</option>
                     <option value="Non-GHMC">Non-GHMC</option>
@@ -629,20 +646,20 @@ function NewAuditWizardInner() {
                 value={newPropRooms}
                 onChange={(e) => setNewPropRooms(e.target.value)}
                 placeholder="Rooms (comma-separated, e.g. Hall, Balcony, Pooja Room)"
-                className="w-full rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-xs focus:border-[#143A2E] focus:outline-none min-h-[40px]"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-white px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowAddProperty(false)}
-                  className="rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 min-h-[38px]"
+                  className="rounded-xl border border-[#E2E5DF] bg-white px-3.5 py-2 text-xs font-medium text-slate-700 min-h-[44px]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creatingProp}
-                  className="rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-60 min-h-[38px]"
+                  className="rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-60 min-h-[44px]"
                 >
                   {creatingProp ? "Saving..." : "Save property"}
                 </button>
@@ -764,7 +781,7 @@ function NewAuditWizardInner() {
                   id="step2-room"
                   value={room}
                   onChange={(e) => setRoom(e.target.value)}
-                  className="rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-xs font-medium text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[38px]"
+                  className="rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-base sm:text-sm font-medium text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                 >
                   {availableRooms.map((r) => (
                     <option key={r} value={r}>
@@ -775,7 +792,7 @@ function NewAuditWizardInner() {
                 <button
                   type="button"
                   onClick={() => setShowAddRoom((v) => !v)}
-                  className="rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[38px]"
+                  className="rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-xs font-semibold text-[#143A2E] hover:bg-emerald-50 min-h-[44px]"
                 >
                   + Room
                 </button>
@@ -795,13 +812,13 @@ function NewAuditWizardInner() {
                     }
                   }}
                   placeholder="Add custom room (e.g. Pooja Room, Utility, Terrace)"
-                  className="flex-1 min-w-0 rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-xs focus:border-[#143A2E] focus:outline-none min-h-[38px]"
+                  className="flex-1 min-w-0 rounded-lg border border-[#E2E5DF] bg-white px-3 py-1.5 text-base sm:text-sm focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                 />
                 <button
                   type="button"
                   onClick={handleAddCustomRoom}
                   disabled={!newRoomInput.trim()}
-                  className="rounded-lg bg-[#143A2E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[38px] shrink-0"
+                  className="rounded-lg bg-[#143A2E] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0F2D24] disabled:opacity-50 min-h-[44px] shrink-0"
                 >
                   Add
                 </button>
@@ -942,7 +959,7 @@ function NewAuditWizardInner() {
                 <button
                   type="button"
                   onClick={handleStartAnotherIssue}
-                  className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] min-h-[40px]"
+                  className="inline-flex items-center justify-center rounded-xl bg-[#143A2E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F2D24] min-h-[44px]"
                 >
                   + Add another issue
                 </button>
@@ -986,7 +1003,7 @@ function NewAuditWizardInner() {
                     <button
                       type="button"
                       onClick={() => handleRemoveLoggedIssue(item.id)}
-                      className="text-xs font-medium text-rose-700 hover:underline px-2 py-1 shrink-0"
+                      className="inline-flex items-center min-h-[44px] px-3 text-xs font-medium text-rose-700 hover:underline shrink-0"
                     >
                       Remove
                     </button>
@@ -1140,7 +1157,7 @@ function NewAuditWizardInner() {
                           updateLine(idx, "description", e.target.value)
                         }
                         aria-label={`Line ${line.line_id} description`}
-                        className="flex-1 rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-medium min-h-[40px]"
+                        className="flex-1 rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-base sm:text-sm font-medium min-h-[44px]"
                       />
                     </div>
 
@@ -1154,7 +1171,7 @@ function NewAuditWizardInner() {
                           onChange={(e) =>
                             updateLine(idx, "quantity", e.target.value)
                           }
-                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs tabular-nums min-h-[40px]"
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-base sm:text-sm tabular-nums min-h-[44px]"
                         />
                       </div>
                       <div>
@@ -1165,7 +1182,7 @@ function NewAuditWizardInner() {
                           onChange={(e) =>
                             updateLine(idx, "unit", e.target.value)
                           }
-                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs min-h-[40px]"
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-base sm:text-sm min-h-[44px]"
                         />
                       </div>
                       <div>
@@ -1179,7 +1196,7 @@ function NewAuditWizardInner() {
                           onChange={(e) =>
                             updateLine(idx, "unit_rate", e.target.value)
                           }
-                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs tabular-nums min-h-[40px]"
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-base sm:text-sm tabular-nums min-h-[44px]"
                         />
                       </div>
                       <div>
@@ -1193,7 +1210,7 @@ function NewAuditWizardInner() {
                           onChange={(e) =>
                             updateLine(idx, "quoted_line_total", e.target.value)
                           }
-                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums min-h-[40px]"
+                          className="w-full rounded-lg border border-[#E2E5DF] bg-white px-2.5 py-1.5 text-base sm:text-sm font-semibold tabular-nums min-h-[44px]"
                         />
                       </div>
                     </div>

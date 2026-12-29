@@ -126,7 +126,11 @@ export default function VisualComparisonTab({ audit }: { audit: AuditDetail }) {
       findings.some(
         (f) =>
           String(f.severity).toLowerCase() === "unable_to_assess" ||
-          f.image_quality_ok === false
+          String(f.severity).toLowerCase() === "unknown" ||
+          f.defect_type === "unable_to_assess" ||
+          f.image_quality_ok === false ||
+          (f as unknown as { evidence_quality?: string }).evidence_quality ===
+            "low"
       ),
     [findings]
   );
@@ -261,7 +265,7 @@ export default function VisualComparisonTab({ audit }: { audit: AuditDetail }) {
         {/* Mode 1: Interactive Split Slider with Native Range Overlay + Clickable Pins */}
         {viewMode === "slider" && hasBothImages && (
           <div className="space-y-3">
-            <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] max-h-[460px] overflow-hidden rounded-xl border border-[#E2E5DF] bg-slate-900 select-none">
+            <div className="relative w-full aspect-[4/3] sm:aspect-[16/10] max-h-[460px] overflow-hidden rounded-xl border border-[#E2E5DF] bg-slate-900 touch-none select-none">
               {/* Current (After) Base Layer */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -323,7 +327,7 @@ export default function VisualComparisonTab({ audit }: { audit: AuditDetail }) {
                 value={sliderPos}
                 onChange={(e) => setSliderPos(Number(e.target.value))}
                 aria-label="Drag to compare baseline and current inspection photos"
-                className="absolute inset-0 z-10 h-full w-full cursor-ew-resize opacity-0 m-0"
+                className="absolute inset-0 z-10 h-full w-full cursor-ew-resize opacity-0 m-0 touch-none select-none"
               />
 
               {/* Clickable Numbered Defect Pins on Current Image */}
@@ -348,7 +352,7 @@ export default function VisualComparisonTab({ audit }: { audit: AuditDetail }) {
                 <button
                   type="button"
                   onClick={() => setSelectedKey(null)}
-                  className="text-xs font-medium text-[#143A2E] hover:underline px-2 py-1"
+                  className="min-h-[44px] inline-flex items-center px-3 text-xs font-medium text-[#143A2E] hover:underline"
                 >
                   Clear selection
                 </button>

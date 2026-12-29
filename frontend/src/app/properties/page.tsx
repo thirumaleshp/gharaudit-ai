@@ -305,7 +305,7 @@ export default function PropertiesPage() {
           aria-labelledby="invite-caretaker-title"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4 backdrop-blur-xs"
         >
-          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto space-y-4">
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 shadow-xl max-h-[85dvh] overflow-y-auto space-y-4">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E5DF]">
               <div>
                 <h2
@@ -371,7 +371,7 @@ export default function PropertiesPage() {
                     readOnly
                     value={inviteLink}
                     onFocus={(e) => e.currentTarget.select()}
-                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 font-mono text-xs text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
+                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 font-mono text-base sm:text-sm text-[#18231F] focus:border-[#143A2E] focus:outline-none min-h-[44px]"
                   />
                 </div>
 
@@ -406,7 +406,7 @@ export default function PropertiesPage() {
           aria-labelledby="add-property-title"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4 backdrop-blur-xs"
         >
-          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white border border-[#E2E5DF] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 shadow-xl max-h-[85dvh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-[#E2E5DF]">
               <h2
                 id="add-property-title"
@@ -445,7 +445,7 @@ export default function PropertiesPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g., Jubilee Hills 3BHK — Flat 302"
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
 
@@ -464,7 +464,7 @@ export default function PropertiesPage() {
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder="Hyderabad"
-                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                   />
                 </div>
 
@@ -481,7 +481,7 @@ export default function PropertiesPage() {
                     onChange={(e) =>
                       setZone(e.target.value as "GHMC" | "Non-GHMC")
                     }
-                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                    className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                   >
                     <option value="GHMC">GHMC (+40% Labour)</option>
                     <option value="Non-GHMC">Non-GHMC (Standard Base)</option>
@@ -502,7 +502,7 @@ export default function PropertiesPage() {
                   value={roomsInput}
                   onChange={(e) => setRoomsInput(e.target.value)}
                   placeholder="Bedroom, Living Room, Bathroom, Kitchen"
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3.5 py-2.5 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
 

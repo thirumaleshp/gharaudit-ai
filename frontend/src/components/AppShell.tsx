@@ -131,7 +131,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   if (isCaretakerWalkthrough) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-hidden">
+      <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-clip">
         <header className="sticky top-0 z-40 bg-[#143A2E] text-white border-b border-[#0E2B22]">
           <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -155,7 +155,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
               </span>
             </div>
             <span className="rounded-full bg-white/10 border border-white/20 px-3 py-1 text-xs font-medium text-emerald-100 whitespace-nowrap">
-              Remote Caretaker Walkthrough
+              <span className="sm:hidden">Caretaker Mode</span>
+              <span className="hidden sm:inline">Remote Caretaker Walkthrough</span>
             </span>
           </div>
         </header>
@@ -168,7 +169,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-hidden">
+    <div className="min-h-screen flex flex-col bg-[#F7F7F4] text-[#18231F] overflow-x-clip">
       {/* Persistent Top Header */}
       <header className="sticky top-0 z-40 bg-[#143A2E] text-white border-b border-[#0E2B22]">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
@@ -240,7 +241,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* Main Content with safe bottom padding for mobile bottom nav */}
-      <main className="flex-1 w-full mx-auto max-w-7xl px-4 pt-6 pb-24 sm:px-6 md:pb-12 lg:px-8">
+      <main className="flex-1 w-full mx-auto max-w-7xl px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] sm:px-6 md:pb-12 lg:px-8">
         {children}
       </main>
 

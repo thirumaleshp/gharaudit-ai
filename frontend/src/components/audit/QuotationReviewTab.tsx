@@ -241,7 +241,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                   }
                   placeholder="Room"
                   aria-label={`${line.line_id} room`}
-                  className="w-32 sm:w-44 rounded-lg border border-[#E2E5DF] bg-[#F7F7F4] px-2.5 py-1.5 text-xs font-medium min-h-[40px]"
+                  className="w-32 sm:w-44 rounded-lg border border-[#E2E5DF] bg-[#F7F7F4] px-2.5 py-1.5 text-base sm:text-sm font-medium min-h-[44px]"
                 />
               </div>
 
@@ -249,7 +249,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                 <button
                   type="button"
                   onClick={() => removeLine(idx)}
-                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 min-h-[40px]"
+                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 min-h-[44px]"
                 >
                   Remove line
                 </button>
@@ -266,7 +266,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                 onChange={(e) =>
                   updateField(idx, "description", e.target.value)
                 }
-                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-sm text-[#18231F] focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-base sm:text-sm text-[#18231F] focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
               />
             </div>
 
@@ -280,7 +280,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                   step="any"
                   value={line.quantity}
                   onChange={(e) => updateField(idx, "quantity", e.target.value)}
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-sm tabular-nums focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-base sm:text-sm tabular-nums focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
 
@@ -292,7 +292,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                   type="text"
                   value={line.unit}
                   onChange={(e) => updateField(idx, "unit", e.target.value)}
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-base sm:text-sm focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
 
@@ -307,7 +307,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                   onChange={(e) =>
                     updateField(idx, "unit_rate", e.target.value)
                   }
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-sm tabular-nums focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-base sm:text-sm tabular-nums focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
 
@@ -322,7 +322,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                   onChange={(e) =>
                     updateField(idx, "quoted_line_total", e.target.value)
                   }
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-sm font-semibold tabular-nums focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-base sm:text-sm font-semibold tabular-nums focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
 
@@ -337,7 +337,7 @@ export default function QuotationReviewTab({ audit, onAuditUpdated }: Props) {
                     updateField(idx, "matched_sor_code", e.target.value)
                   }
                   placeholder="Optional"
-                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-xs font-mono focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
+                  className="w-full rounded-xl border border-[#E2E5DF] bg-[#F7F7F4] px-3 py-2 text-base sm:text-sm font-mono focus:border-[#143A2E] focus:bg-white focus:outline-none min-h-[44px]"
                 />
               </div>
             </div>

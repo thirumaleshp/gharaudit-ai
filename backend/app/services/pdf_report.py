@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+import unicodedata
 from xml.sax.saxutils import escape
 
 from PIL import Image as PILImage
@@ -38,12 +39,24 @@ PROVENANCE_FOOTER = (
 )
 
 
+MAX_PDF_TEXT_LEN = 800
+
+
 def _esc(val: Any) -> str:
-    """Safely convert and XML-escape text for ReportLab Paragraph."""
+    """Safely normalize to WinAnsi, cap length, and XML-escape text for ReportLab Paragraph."""
     if val is None:
         return "—"
     text = str(val).strip()
-    return escape(text) if text else "—"
+    if not text:
+        return "—"
+    text = text.replace("₹", "INR ")
+    text = unicodedata.normalize("NFKC", text)
+    text = text.encode("cp1252", errors="ignore").decode("cp1252").strip()
+    if not text:
+        return "—"
+    if len(text) > MAX_PDF_TEXT_LEN:
+        text = text[: MAX_PDF_TEXT_LEN - 3].rstrip() + "..."
+    return escape(text)
 
 
 def _resolve_local_media_path(media_url: str | None) -> Path | None:
@@ -74,14 +87,18 @@ def _resolve_local_media_path(media_url: str | None) -> Path | None:
 
 
 def _build_scaled_image(path: Path, max_w: float, max_h: float) -> RLImage | None:
-    """Load a local image safely and scale it proportionally to fit max_w x max_h."""
+    """Load a local image safely, convert to RGB PNG in memory, and scale proportionally."""
     try:
         with PILImage.open(path) as img:
-            w, h = img.size
-        if w <= 0 or h <= 0:
-            return None
+            rgb_img = img.convert("RGB")
+            w, h = rgb_img.size
+            if w <= 0 or h <= 0:
+                return None
+            img_buf = BytesIO()
+            rgb_img.save(img_buf, format="PNG")
+            img_buf.seek(0)
         scale = min(max_w / w, max_h / h)
-        return RLImage(str(path), width=w * scale, height=h * scale)
+        return RLImage(img_buf, width=w * scale, height=h * scale)
     except Exception:
         return None
 
@@ -422,6 +439,8 @@ def generate_audit_pdf(audit: dict[str, Any]) -> bytes:
     for r_idx in range(1, len(finding_rows)):
         if r_idx % 2 == 0:
             findings_style.append(("BACKGROUND", (0, r_idx), (-1, r_idx), ROW_ALT))
+    if not findings:
+        findings_style.append(("SPAN", (0, 1), (-1, 1)))
     # Override header paragraph text color cleanly by using white bold style for header
     findings_table.setStyle(TableStyle(findings_style))
     story.append(findings_table)
@@ -496,6 +515,7 @@ def generate_audit_pdf(audit: dict[str, Any]) -> bytes:
         pricing_rows.append(
             [Paragraph("No quotation lines available.", cell_style), "", "", "", "", "", ""]
         )
+        pricing_style.append(("SPAN", (0, 1), (-1, 1)))
 
     pricing_table = Table(
         pricing_rows,
